@@ -117,6 +117,9 @@ pub struct AppConfig {
     /// Ask GitHub for a newer release on start.
     #[serde(default = "default_true")]
     pub check_updates: bool,
+    /// Save a snapshot of the data before "Reset data".
+    #[serde(default = "default_true")]
+    pub snapshot_before_reset: bool,
     pub engines: BTreeMap<EngineId, EngineSettings>,
 }
 
@@ -128,6 +131,7 @@ impl Default for AppConfig {
             theme: Theme::default(),
             interbase_licensed: false,
             check_updates: true,
+            snapshot_before_reset: true,
             engines: EngineId::ALL
                 .into_iter()
                 .map(|id| (id, id.engine().default_settings()))

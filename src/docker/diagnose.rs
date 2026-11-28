@@ -288,6 +288,7 @@ mod tests {
         let c = |state: &str, health: &str, exit_code: i64, service: &str| ContainerState {
             service: service.into(),
             name: format!("dbdock-{service}-1"),
+            image: String::new(),
             state: state.into(),
             health: health.into(),
             exit_code,

@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Export** a snapshot as one `.zip` file and **Import** it again, also on
+  another computer; an imported snapshot goes to the database it was saved
+  from.
+- **Reset data** saves a snapshot first, so a reset can be undone. The
+  option is in the reset dialog and on by default; such snapshots are
+  marked "Before reset". If the data did not fit the configured version, the
+  snapshot is marked "Unknown version" and can be restored with any version.
+- Each card shows the disk space of its data and snapshots, read again every
+  minute. The snapshots window shows the size of every snapshot and the
+  total, warns above 5 GB and offers **Delete old** (keeps the 3 newest).
+
+### Changed
+
+- The Polish interface calls snapshots "kopie" instead of "migawki".
+- A snapshot records the version of the existing data (the image of its
+  container), not the version currently in the settings.
+
 ## [0.1.5] - 2026-11-27
 
 Run your scripts on an existing database, save and restore snapshots of the

@@ -13,6 +13,9 @@ pub struct ContainerState {
     #[serde(rename = "Name", default)]
     pub name: String,
     /// `running`, `exited`, `created`, `restarting`, `paused`, `dead`, ...
+    /// Image the container runs, e.g. `postgres:17`.
+    #[serde(rename = "Image", default)]
+    pub image: String,
     #[serde(rename = "State", default)]
     pub state: String,
     /// `healthy`, `starting`, `unhealthy` or empty without a healthcheck.
@@ -89,6 +92,32 @@ pub fn engine_diagnosis(
     })
 }
 
+/// Version the existing data of `id` belongs to: the image tag of its server
+/// container (which may still be the old one after the version was changed
+/// in the settings), `fallback` without a container, and empty (unknown) if
+/// the data does not fit the image that tried to open it.
+pub fn data_version(id: EngineId, containers: &[ContainerState], fallback: &str) -> String {
+    if engine_diagnosis(id, containers).is_some_and(|d| d.incompatible_data) {
+        return String::new();
+    }
+    let service = id.engine().start_services().first().copied();
+    containers
+        .iter()
+        .find(|c| Some(c.service.as_str()) == service)
+        .and_then(|c| image_tag(&c.image))
+        .unwrap_or(fallback)
+        .to_owned()
+}
+
+/// `17` of `postgres:17`, `2022-latest` of
+/// `mcr.microsoft.com/mssql/server:2022-latest`; none for `host:5000/x`.
+fn image_tag(image: &str) -> Option<&str> {
+    let name = image.rsplit('/').next()?;
+    name.split_once(':')
+        .map(|(_, tag)| tag)
+        .filter(|t| !t.is_empty())
+}
+
 /// Status of `id`, derived from all containers of the project.
 /// `sqlite_file_exists` tells whether the SQLite database file is present.
 pub fn engine_status(
@@ -160,10 +189,31 @@ mod tests {
             service: service.into(),
             name: String::new(),
             diagnosis: None,
+            image: String::new(),
             state: state.into(),
             health: health.into(),
             exit_code,
         }
+    }
+
+    #[test]
+    fn version_of_the_data() {
+        assert_eq!(image_tag("postgres:17"), Some("17"));
+        assert_eq!(
+            image_tag("mcr.microsoft.com/mssql/server:2022-latest"),
+            Some("2022-latest")
+        );
+        assert_eq!(image_tag("localhost:5000/postgres"), None);
+
+        let mut old = c("postgres", "running", "healthy", 0);
+        old.image = "postgres:16".into();
+        assert_eq!(data_version(EngineId::Postgres, &[old.clone()], "17"), "16");
+        assert_eq!(data_version(EngineId::Postgres, &[], "17"), "17");
+        old.diagnosis = Some(super::super::diagnose::Diagnosis {
+            text: "incompatible".into(),
+            incompatible_data: true,
+        });
+        assert_eq!(data_version(EngineId::Postgres, &[old], "17"), "");
     }
 
     #[test]

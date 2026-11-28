@@ -5,6 +5,7 @@
 
 pub mod diagnose;
 pub mod status;
+pub mod usage;
 pub mod worker;
 
 use std::io::{BufRead as _, BufReader, Read};

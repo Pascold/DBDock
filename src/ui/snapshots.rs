@@ -1,12 +1,16 @@
-//! The snapshots window: save the data of a database and restore it later.
+//! The snapshots window: save the data of a database and restore it later,
+//! export a snapshot to one file and import it elsewhere.
 
 use egui::RichText;
 
 use super::theme::WARNING_COLOR;
-use crate::app::{Action, DbDockApp};
+use crate::app::{Action, DbDockApp, KEPT_SNAPSHOTS};
 use crate::engines::EngineId;
 use crate::i18n::{t, tf};
-use crate::snapshots::{self, Snapshot};
+use crate::snapshots::{self, format_size, Snapshot};
+
+/// Above this total the window suggests deleting old snapshots.
+const LARGE_TOTAL: u64 = 5_000_000_000;
 
 pub struct SnapshotsWindow {
     pub engine: EngineId,
@@ -14,6 +18,8 @@ pub struct SnapshotsWindow {
     pub list: Vec<Snapshot>,
     /// Snapshot waiting for "Restore" or "Delete" to be confirmed.
     pub confirm: Option<(String, Confirm)>,
+    /// "Delete old" waits for confirmation.
+    pub confirm_prune: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +34,7 @@ impl SnapshotsWindow {
             engine,
             list: snapshots::list(paths, engine),
             confirm: None,
+            confirm_prune: false,
         }
     }
 }
@@ -41,14 +48,16 @@ impl DbDockApp {
         let settings = self.config.engine(id);
         let status = self.status(id);
         let busy = self.running_op(id).is_some();
+        let file_busy = self.file_job.is_some();
         let mut open = true;
         let mut confirm = window.confirm.clone();
+        let mut confirm_prune = window.confirm_prune;
 
         egui::Window::new(tf("snapshots.title", &[("engine", &id.display_name())]))
             .id(egui::Id::unique("snapshots-window"))
             .open(&mut open)
             .collapsible(false)
-            .default_width(560.0)
+            .default_width(620.0)
             .show(ctx, |ui| {
                 ui.add(egui::Label::new(t("snapshots.intro")).wrap());
                 ui.add_space(6.0);
@@ -62,11 +71,21 @@ impl DbDockApp {
                     } else if save.clicked() {
                         actions.push(Action::SaveSnapshot(id));
                     }
+                    if ui
+                        .add_enabled(!file_busy, egui::Button::new(t("snapshots.import")))
+                        .on_hover_text(t("snapshots.import_hint"))
+                        .clicked()
+                    {
+                        actions.push(Action::ImportSnapshot);
+                    }
                     if ui.button(t("common.open_folder")).clicked() {
                         actions.push(Action::OpenFolder(self.paths.snapshots_dir(id)));
                     }
-                    if busy {
+                    if busy || file_busy {
                         ui.spinner();
+                    }
+                    if file_busy {
+                        ui.label(RichText::new(t("snapshots.file_busy")).weak());
                     }
                 });
                 ui.separator();
@@ -90,6 +109,7 @@ impl DbDockApp {
                                         snapshot,
                                         snapshot.fits(id, settings),
                                         busy,
+                                        file_busy,
                                         &mut confirm,
                                         actions,
                                     );
@@ -97,10 +117,57 @@ impl DbDockApp {
                                 }
                             });
                     });
+
+                // Total size and cleanup.
+                ui.separator();
+                let total: u64 = window.list.iter().map(|s| s.size).sum();
+                let old = snapshots::older_than(&window.list, KEPT_SNAPSHOTS).len();
+                ui.horizontal_wrapped(|ui| {
+                    let text = tf(
+                        "snapshots.total",
+                        &[("count", &window.list.len()), ("size", &format_size(total))],
+                    );
+                    if total >= LARGE_TOTAL {
+                        ui.colored_label(WARNING_COLOR, text)
+                            .on_hover_text(t("snapshots.large_hint"));
+                    } else {
+                        ui.label(RichText::new(text).weak());
+                    }
+                    if old == 0 {
+                        return;
+                    }
+                    let keep = [
+                        ("count", &old as &dyn std::fmt::Display),
+                        ("keep", &KEPT_SNAPSHOTS),
+                    ];
+                    if confirm_prune {
+                        ui.colored_label(WARNING_COLOR, tf("snapshots.confirm_prune", &keep));
+                        if ui
+                            .add_enabled(
+                                !busy && !file_busy,
+                                egui::Button::new(t("snapshots.delete")),
+                            )
+                            .clicked()
+                        {
+                            actions.push(Action::PruneSnapshots(id));
+                            confirm_prune = false;
+                        }
+                        if ui.button(t("common.cancel")).clicked() {
+                            confirm_prune = false;
+                        }
+                    } else if ui
+                        .add_enabled(!busy && !file_busy, egui::Button::new(t("snapshots.prune")))
+                        .on_hover_text(tf("snapshots.prune_hint", &keep))
+                        .clicked()
+                    {
+                        confirm_prune = true;
+                    }
+                });
             });
 
         if let Some(window) = &mut self.snapshots_window {
             window.confirm = confirm;
+            window.confirm_prune = confirm_prune;
         }
         if !open {
             self.snapshots_window = None;
@@ -112,26 +179,42 @@ impl DbDockApp {
         if let Some(window) = &mut self.snapshots_window {
             window.list = snapshots::list(&self.paths, window.engine);
             window.confirm = None;
+            window.confirm_prune = false;
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn row(
     ui: &mut egui::Ui,
     id: EngineId,
     snapshot: &Snapshot,
     fits: bool,
     busy: bool,
+    file_busy: bool,
     confirm: &mut Option<(String, Confirm)>,
     actions: &mut Vec<Action>,
 ) {
     ui.vertical(|ui| {
         ui.label(RichText::new(snapshots::display_time(snapshot.created)).strong());
-        ui.label(RichText::new(&snapshot.name).small().weak());
+        let mut details = snapshot.name.clone();
+        if snapshot.complete {
+            details.push_str(&format!("  ·  {}", format_size(snapshot.size)));
+        }
+        ui.label(RichText::new(details).small().weak());
     });
     ui.vertical(|ui| {
         if id != EngineId::Sqlite {
-            ui.label(tf("snapshots.version", &[("version", &snapshot.version)]));
+            if snapshot.version_unknown() {
+                ui.colored_label(WARNING_COLOR, t("snapshots.version_unknown"))
+                    .on_hover_text(t("snapshots.version_unknown_hint"));
+            } else {
+                ui.label(tf("snapshots.version", &[("version", &snapshot.version)]));
+            }
+        }
+        if snapshot.before_reset {
+            ui.label(RichText::new(t("snapshots.before_reset")).weak())
+                .on_hover_text(t("snapshots.before_reset_hint"));
         }
         if !snapshot.complete {
             ui.colored_label(WARNING_COLOR, t("snapshots.incomplete"))
@@ -175,6 +258,16 @@ fn row(
                     .clicked()
                 {
                     *confirm = Some((snapshot.name.clone(), Confirm::Restore));
+                }
+                if ui
+                    .add_enabled(
+                        snapshot.complete && !file_busy,
+                        egui::Button::new(t("snapshots.export")),
+                    )
+                    .on_hover_text(t("snapshots.export_hint"))
+                    .clicked()
+                {
+                    actions.push(Action::ExportSnapshot(id, snapshot.name.clone()));
                 }
                 if ui
                     .add_enabled(!busy, egui::Button::new(t("snapshots.delete")))

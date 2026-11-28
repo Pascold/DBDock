@@ -42,8 +42,11 @@ masz go zainstalowanego.
   wykonają się w kolejności nazw, po danych testowych, przy tworzeniu jej
   danych albo na istniejącej bazie przez **Skrypty → Uruchom teraz**
   (wszystkie bazy oprócz InterBase).
-- **Migawki**: zapisz dane bazy i przywróć je później, na przykład przed
-  każdym testem. Migawka pasuje do wersji, z którą ją zapisano.
+- **Kopie**: zapisz dane bazy i przywróć je później, na przykład przed
+  każdym testem. Kopia pasuje do wersji, z którą ją zapisano. Kopię można
+  wyeksportować jako jeden plik `.zip` i zaimportować na innym komputerze.
+  **Resetuj dane** najpierw zapisuje kopię (można to wyłączyć), a każda
+  karta pokazuje, ile miejsca zajmują dane i ich kopie.
 - **Ustawienia każdej bazy**: wersja obrazu, port, nazwa bazy, użytkownik
   i hasła, z walidacją na żywo (konflikty portów, zajęte porty, polityka
   haseł SQL Server).

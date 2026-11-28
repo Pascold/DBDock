@@ -201,6 +201,17 @@ impl DbDockApp {
             if id == EngineId::InterBase {
                 ui.label(t("reset.license_kept"));
             }
+            if crate::snapshots::supported(id) {
+                ui.add_space(6.0);
+                let mut snapshot = self.config.snapshot_before_reset;
+                if ui
+                    .checkbox(&mut snapshot, t("reset.snapshot_first"))
+                    .on_hover_text(t("reset.snapshot_first_hint"))
+                    .changed()
+                {
+                    actions.push(Action::SetSnapshotBeforeReset(snapshot));
+                }
+            }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 let delete =

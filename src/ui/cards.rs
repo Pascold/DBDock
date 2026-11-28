@@ -128,6 +128,12 @@ impl DbDockApp {
                         super::dot(ui, color);
                         ui.label(RichText::new(status_text(status)).color(color).strong());
                     }
+                    if let Some(text) = self.usage_text(id) {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(text).small().weak())
+                                .on_hover_text(t("card.usage_hint"));
+                        });
+                    }
                 });
                 if running_op.is_none() {
                     if let Some(diagnosis) = engine_diagnosis(id, &self.containers) {
@@ -317,5 +323,27 @@ fn emulation_warning() -> &'static str {
         t("card.emulation_mac")
     } else {
         t("card.emulation_other")
+    }
+}
+
+impl DbDockApp {
+    /// "48 MB · 2 snapshots, 110 MB" for the status line of a card.
+    fn usage_text(&self, id: EngineId) -> Option<String> {
+        use crate::snapshots::format_size;
+        let usage = self.usage.get(&id)?;
+        let mut parts = Vec::new();
+        if let Some(data) = usage.data {
+            parts.push(tf("card.usage_data", &[("size", &format_size(data))]));
+        }
+        if usage.snapshots > 0 {
+            parts.push(tf(
+                "card.usage_snapshots",
+                &[
+                    ("count", &usage.snapshots),
+                    ("size", &format_size(usage.snapshot_bytes)),
+                ],
+            ));
+        }
+        (!parts.is_empty()).then(|| parts.join("  ·  "))
     }
 }

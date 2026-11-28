@@ -22,6 +22,17 @@ use crate::update::{self, Release};
 const KEPT_OPERATIONS: usize = 20;
 /// How often DBDock asks GitHub for a new release while it stays open.
 const UPDATE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+/// How often the disk usage shown on the cards is read again.
+const USAGE_INTERVAL: Duration = Duration::from_secs(60);
+/// "Delete old snapshots" keeps this many of the newest.
+pub(crate) const KEPT_SNAPSHOTS: usize = 3;
+
+/// Result of an export or import, which run on a background thread.
+pub(crate) enum FileJob {
+    Exported(PathBuf),
+    Imported(EngineId),
+    Failed(String),
+}
 
 /// A Docker operation started from the UI.
 pub struct Operation {
@@ -34,8 +45,9 @@ pub struct Operation {
     pub result: Option<Result<(), String>>,
     /// Engine to disable once the operation succeeds.
     pub disable_after: Option<EngineId>,
-    /// Operation to start on the same engines once this one succeeds.
-    pub then: Option<OpKind>,
+    /// Operations to start, one after the other, on the same engines once
+    /// this one succeeds.
+    pub then: Vec<OpKind>,
 }
 
 impl Operation {
@@ -67,6 +79,11 @@ pub enum Action {
     /// Engine and snapshot name.
     RestoreSnapshot(EngineId, String),
     DeleteSnapshot(EngineId, String),
+    ExportSnapshot(EngineId, String),
+    /// Pick an exported snapshot and add it to its database.
+    ImportSnapshot,
+    /// Delete all but the newest snapshots.
+    PruneSnapshots(EngineId),
     /// Copy text to the clipboard.
     Copy(String),
     /// Copy the main connection string of an engine.
@@ -84,6 +101,7 @@ pub enum Action {
     SetTheme(Theme),
     SetLanguage(Language),
     SetCheckUpdates(bool),
+    SetSnapshotBeforeReset(bool),
 }
 
 pub struct DbDockApp {
@@ -115,6 +133,14 @@ pub struct DbDockApp {
     update_checked: Option<Instant>,
     /// A newer release, if one exists.
     pub(crate) update: Option<Release>,
+    /// Disk space of every database, read on a background thread.
+    pub(crate) usage: crate::docker::usage::Usage,
+    usage_rx: Option<std::sync::mpsc::Receiver<crate::docker::usage::Usage>>,
+    usage_checked: Option<Instant>,
+    /// Read the usage again as soon as the running read finishes.
+    usage_stale: bool,
+    /// Export or import of a snapshot in progress.
+    pub(crate) file_job: Option<std::sync::mpsc::Receiver<FileJob>>,
 }
 
 impl DbDockApp {
@@ -156,6 +182,11 @@ impl DbDockApp {
             update_checked: update_rx.as_ref().map(|_| Instant::now()),
             update_rx,
             update: None,
+            usage: BTreeMap::new(),
+            usage_rx: None,
+            usage_checked: None,
+            usage_stale: false,
+            file_job: None,
         };
         crate::ui::theme::apply_style(&cc.egui_ctx);
         app.apply_theme(&cc.egui_ctx);
@@ -217,6 +248,54 @@ impl DbDockApp {
         }
     }
 
+    /// Reads the disk usage again every [`USAGE_INTERVAL`], and right away
+    /// after [`Self::refresh_usage`].
+    fn recheck_usage(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.usage_rx {
+            match rx.try_recv() {
+                Ok(usage) => {
+                    self.usage = usage;
+                    self.usage_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.usage_rx = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            }
+        }
+        if !self
+            .docker_check
+            .as_ref()
+            .is_some_and(DockerCheck::is_ready)
+        {
+            return;
+        }
+        let due = self
+            .usage_checked
+            .is_none_or(|at| at.elapsed() >= USAGE_INTERVAL);
+        if !(due || self.usage_stale) {
+            if let Some(at) = self.usage_checked {
+                ctx.request_repaint_after(USAGE_INTERVAL.saturating_sub(at.elapsed()));
+            }
+            return;
+        }
+        self.usage_stale = false;
+        self.usage_checked = Some(Instant::now());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let paths = self.paths.clone();
+        let sqlite_file =
+            crate::engines::sqlite::database_file(self.config.engine(EngineId::Sqlite), &paths);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::docker::usage::read(&paths, &sqlite_file));
+            ctx.request_repaint();
+        });
+        self.usage_rx = Some(rx);
+    }
+
+    /// Asks for fresh disk usage (after data or snapshots changed).
+    pub(crate) fn refresh_usage(&mut self) {
+        self.usage_stale = true;
+    }
+
     fn write_compose(&mut self) -> Option<PathBuf> {
         let ctx = ComposeContext::for_host(&self.paths);
         match compose::write_files(&self.config, &ctx) {
@@ -244,6 +323,16 @@ impl DbDockApp {
                     self.update_rx = None;
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.update_rx = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if let Some(rx) = &self.file_job {
+            match rx.try_recv() {
+                Ok(job) => {
+                    self.file_job = None;
+                    self.on_file_job(job);
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.file_job = None,
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
@@ -301,7 +390,7 @@ impl DbDockApp {
         let op = &mut self.operations[index];
         op.result = Some(result.clone());
         let disable = op.disable_after.take();
-        let then = op.then.take();
+        let then = std::mem::take(&mut op.then);
         let engines = op.engines.clone();
         let names = engine_names(&op.engines);
         let kind = op.kind;
@@ -315,8 +404,8 @@ impl DbDockApp {
                         self.write_compose();
                     }
                 }
-                if let Some(next) = then {
-                    self.start_op(next, engines, None);
+                if let Some((&next, rest)) = then.split_first() {
+                    self.continue_with(next, engines, rest.to_vec());
                 } else {
                     self.toasts
                         .success(tf(done_key(kind), &[("names", &names)]));
@@ -337,6 +426,20 @@ impl DbDockApp {
         self.update_statuses();
         if matches!(kind, OpKind::SaveSnapshot | OpKind::RestoreSnapshot) {
             self.refresh_snapshots();
+        }
+        self.refresh_usage();
+    }
+
+    /// Starts the next step of a chain (see [`Operation::then`]).
+    fn continue_with(&mut self, kind: OpKind, engines: Vec<EngineId>, rest: Vec<OpKind>) {
+        let op = match (kind, engines.as_slice()) {
+            // A reset also deletes the SQLite file; the snapshot before it
+            // was the previous step.
+            (OpKind::Reset, &[id]) => self.reset_now(id),
+            _ => self.start_op(kind, engines, None),
+        };
+        if let Some(op) = op.and_then(|op| self.operations.iter_mut().find(|o| o.id == op)) {
+            op.then = rest;
         }
     }
 
@@ -376,6 +479,13 @@ impl DbDockApp {
             Action::SaveSnapshot(id) => self.save_snapshot(id),
             Action::RestoreSnapshot(id, name) => self.restore_snapshot(id, &name),
             Action::DeleteSnapshot(id, name) => self.delete_snapshot(id, &name),
+            Action::ExportSnapshot(id, name) => self.export_snapshot(ctx, id, &name),
+            Action::ImportSnapshot => self.import_snapshot(ctx),
+            Action::PruneSnapshots(id) => self.prune_snapshots(id),
+            Action::SetSnapshotBeforeReset(enabled) => {
+                self.config.snapshot_before_reset = enabled;
+                self.save_config();
+            }
             Action::Copy(text) => self.copy(ctx, text),
             Action::CopyConnection(id) => {
                 let info = id.engine().connection(self.config.engine(id), &self.paths);
@@ -553,13 +663,58 @@ impl DbDockApp {
     pub(crate) fn reset_and_start(&mut self, id: EngineId) {
         if let Some(op) = self.reset(id) {
             if let Some(op) = self.operations.iter_mut().find(|o| o.id == op) {
-                op.then = Some(OpKind::Start);
+                op.then.push(OpKind::Start);
             }
         }
     }
 
-    /// Removes the container and data of `id`.
+    /// Removes the container and data of `id`, after saving a snapshot of the
+    /// data if that is switched on. Returns the first operation of the chain.
     pub(crate) fn reset(&mut self, id: EngineId) -> Option<OpId> {
+        let has_data = self.status(id).is_created();
+        if !(self.config.snapshot_before_reset && has_data && crate::snapshots::supported(id)) {
+            return self.reset_now(id);
+        }
+        let settings = self.config.engine(id).clone();
+        let version = crate::docker::status::data_version(id, &self.containers, &settings.version);
+        let snapshot = match crate::snapshots::prepare(&self.paths, id, &version, true) {
+            Ok(snapshot) => snapshot,
+            Err(e) => {
+                self.toasts.error(tf(
+                    "app.create_dir_failed",
+                    &[
+                        ("path", &self.paths.snapshots_dir(id).display()),
+                        ("error", &e),
+                    ],
+                ));
+                return None;
+            }
+        };
+        let owner = ComposeContext::for_host(&self.paths).owner;
+        // No need to start the server again: the reset removes it.
+        let commands = crate::snapshots::save_commands(
+            &self.paths,
+            id,
+            &settings,
+            &snapshot,
+            self.server_up(id),
+            false,
+            owner,
+        );
+        let op = self.start_planned(OpKind::SaveSnapshot, id, commands);
+        match op.and_then(|op| self.operations.iter_mut().find(|o| o.id == op)) {
+            Some(running) => running.then.push(OpKind::Reset),
+            // Not started: the empty folder would look like a broken snapshot.
+            None => {
+                let _ = crate::snapshots::delete(&snapshot);
+            }
+        }
+        self.refresh_snapshots();
+        op
+    }
+
+    /// Removes the container and data of `id` right away.
+    fn reset_now(&mut self, id: EngineId) -> Option<OpId> {
         if id == EngineId::Sqlite {
             let file = crate::engines::sqlite::database_file(self.config.engine(id), &self.paths);
             if let Err(e) = std::fs::remove_file(&file) {
@@ -641,7 +796,7 @@ impl DbDockApp {
             output: Vec::new(),
             result: None,
             disable_after,
-            then: None,
+            then: Vec::new(),
         });
         Some(id)
     }
@@ -689,7 +844,8 @@ impl DbDockApp {
 
     fn save_snapshot(&mut self, id: EngineId) {
         let settings = self.config.engine(id).clone();
-        let snapshot = match crate::snapshots::prepare(&self.paths, id, &settings) {
+        let version = crate::docker::status::data_version(id, &self.containers, &settings.version);
+        let snapshot = match crate::snapshots::prepare(&self.paths, id, &version, false) {
             Ok(snapshot) => snapshot,
             Err(e) => {
                 self.toasts.error(tf(
@@ -709,6 +865,7 @@ impl DbDockApp {
             &settings,
             &snapshot,
             self.server_up(id),
+            true,
             owner,
         );
         self.start_planned(OpKind::SaveSnapshot, id, commands);
@@ -752,6 +909,119 @@ impl DbDockApp {
             }
         }
         self.refresh_snapshots();
+        self.refresh_usage();
+    }
+
+    /// Deletes all but the [`KEPT_SNAPSHOTS`] newest snapshots of `id`.
+    fn prune_snapshots(&mut self, id: EngineId) {
+        let list = crate::snapshots::list(&self.paths, id);
+        for snapshot in crate::snapshots::older_than(&list, KEPT_SNAPSHOTS) {
+            if let Err(e) = crate::snapshots::delete(snapshot) {
+                self.toasts.error(tf(
+                    "app.delete_failed",
+                    &[("path", &snapshot.dir.display()), ("error", &e)],
+                ));
+                break;
+            }
+        }
+        self.refresh_snapshots();
+        self.refresh_usage();
+    }
+
+    /// Asks where to save the snapshot and writes the zip in the background.
+    fn export_snapshot(&mut self, ctx: &egui::Context, id: EngineId, name: &str) {
+        if self.file_job.is_some() {
+            return;
+        }
+        let Some(snapshot) = crate::snapshots::list(&self.paths, id)
+            .into_iter()
+            .find(|s| s.name == name && s.complete)
+        else {
+            self.refresh_snapshots();
+            return;
+        };
+        let mut dialog = rfd::FileDialog::new()
+            .set_title(t("snapshots.export_title"))
+            .set_file_name(crate::snapshots::export_file_name(id, &snapshot))
+            .add_filter("ZIP", &["zip"]);
+        if let Some(dir) = directories::UserDirs::new()
+            .and_then(|d| d.download_dir().map(std::path::Path::to_path_buf))
+        {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(target) = dialog.save_file() else {
+            return;
+        };
+        self.spawn_file_job(ctx, move || {
+            match crate::snapshots::export(&snapshot, id, &target) {
+                Ok(()) => FileJob::Exported(target),
+                Err(e) => FileJob::Failed(tf(
+                    "snapshots.export_failed",
+                    &[("path", &target.display()), ("error", &e)],
+                )),
+            }
+        });
+    }
+
+    /// Asks for an exported snapshot and adds it to its database.
+    fn import_snapshot(&mut self, ctx: &egui::Context) {
+        if self.file_job.is_some() {
+            return;
+        }
+        let Some(file) = rfd::FileDialog::new()
+            .set_title(t("snapshots.import_title"))
+            .add_filter("ZIP", &["zip"])
+            .pick_file()
+        else {
+            return;
+        };
+        let paths = self.paths.clone();
+        self.spawn_file_job(ctx, move || match crate::snapshots::import(&paths, &file) {
+            Ok((id, _)) => FileJob::Imported(id),
+            Err(e) => FileJob::Failed(tf(
+                "snapshots.import_failed",
+                &[("path", &file.display()), ("error", &e)],
+            )),
+        });
+    }
+
+    fn spawn_file_job(
+        &mut self,
+        ctx: &egui::Context,
+        job: impl FnOnce() -> FileJob + Send + 'static,
+    ) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(job());
+            ctx.request_repaint();
+        });
+        self.file_job = Some(rx);
+    }
+
+    fn on_file_job(&mut self, job: FileJob) {
+        match job {
+            FileJob::Exported(path) => {
+                self.toasts
+                    .success(tf("snapshots.exported", &[("path", &path.display())]));
+            }
+            FileJob::Imported(id) => {
+                self.toasts
+                    .success(tf("snapshots.imported", &[("engine", &id.display_name())]));
+                // Show the database the snapshot belongs to.
+                if self
+                    .snapshots_window
+                    .as_ref()
+                    .is_some_and(|w| w.engine != id)
+                {
+                    self.snapshots_window =
+                        Some(crate::ui::snapshots::SnapshotsWindow::new(id, &self.paths));
+                }
+                self.refresh_snapshots();
+                self.refresh_usage();
+            }
+            FileJob::Failed(message) => self.toasts.error(message),
+        }
     }
 }
 
@@ -766,6 +1036,7 @@ impl eframe::App for DbDockApp {
         self.process_events();
         let ctx = ui.ctx().clone();
         self.recheck_updates(&ctx);
+        self.recheck_usage(&ctx);
         let mut actions = Vec::new();
 
         self.top_bar(ui, &mut actions);

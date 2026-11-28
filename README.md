@@ -42,7 +42,9 @@ you, so you don't need to know Docker. You only need to have it installed.
   except InterBase).
 - **Snapshots**: save the data of a database and restore it later, for
   example before every test run. A snapshot fits the version it was saved
-  with.
+  with. Export a snapshot as one `.zip` file and import it on another
+  computer. **Reset data** saves a snapshot first (can be switched off), and
+  each card shows the disk space of the data and its snapshots.
 - **Settings per database**: image version, port, database name, user and
   passwords, with live validation (port conflicts, busy ports, SQL Server
   password policy).
