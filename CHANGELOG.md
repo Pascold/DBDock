@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-11-28
+
+Export and import snapshots as one file, see the disk space every database
+takes, and get a snapshot before every reset.
+
 ### Added
 
 - **Export** a snapshot as one `.zip` file and **Import** it again, also on
@@ -166,7 +171,8 @@ old versions, and clearer InterBase license handling.
 - Release builds for Windows x86_64, Linux x86_64 and macOS (x86_64, aarch64)
   with SHA-256 checksums.
 
-[Unreleased]: https://github.com/Pascold/DBDock/compare/v0.1.5...HEAD
+[Unreleased]: https://github.com/Pascold/DBDock/compare/v0.1.6...HEAD
+[0.1.6]: https://github.com/Pascold/DBDock/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/Pascold/DBDock/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/Pascold/DBDock/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/Pascold/DBDock/compare/v0.1.2...v0.1.3
