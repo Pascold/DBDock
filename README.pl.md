@@ -102,7 +102,14 @@ Pobierz plik dla swojego systemu z
 | macOS Intel (eksperymentalnie) | `dbdock-vX.Y.Z-macos-x86_64.tar.gz` |
 
 Nie ma instalatora: umieść plik wykonywalny w dowolnym miejscu i uruchom go.
-Sumy kontrolne są w `SHA256SUMS.txt`.
+Sumy kontrolne są w `SHA256SUMS.txt`. Każdy plik wydania ma też podpisane
+poświadczenie pochodzenia (build provenance attestation), które dowodzi, że
+zbudował go workflow wydań tego repozytorium. Pobrany plik sprawdzisz za
+pomocą [GitHub CLI](https://cli.github.com/):
+
+```sh
+gh attestation verify dbdock-vX.Y.Z-windows-x86_64.exe --repo Pascold/DBDock
+```
 
 - **Windows**: plik nie jest jeszcze podpisany, więc SmartScreen może
   ostrzec przy pierwszym uruchomieniu (*Więcej informacji → Uruchom mimo to*).

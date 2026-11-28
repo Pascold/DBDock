@@ -99,7 +99,13 @@ Download the file for your system from the
 | macOS Intel (experimental) | `dbdock-vX.Y.Z-macos-x86_64.tar.gz` |
 
 There is no installer: put the executable anywhere and run it. Checksums are
-in `SHA256SUMS.txt`.
+in `SHA256SUMS.txt`. Every release file also has a signed build provenance
+attestation, which proves it was built by this repository's release workflow.
+To check a download with the [GitHub CLI](https://cli.github.com/):
+
+```sh
+gh attestation verify dbdock-vX.Y.Z-windows-x86_64.exe --repo Pascold/DBDock
+```
 
 - **Windows**: the binary is not code-signed yet, so SmartScreen may warn on
   the first start (*More info → Run anyway*).

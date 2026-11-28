@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Every release file gets a signed build provenance attestation, so anyone
+  can check that it was built from this repository:
+  `gh attestation verify <file> --repo Pascold/DBDock`.
+
 ## [0.1.6] - 2026-11-28
 
 Export and import snapshots as one file, see the disk space every database

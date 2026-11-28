@@ -101,6 +101,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Needed for the build provenance attestation.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -117,6 +120,13 @@ jobs:
           cat *.sha256 > SHA256SUMS.txt
           rm *.sha256
           cat SHA256SUMS.txt
+
+      # Signed proof that every release file was built by this workflow from
+      # Pascold/DBDock. Check with: gh attestation verify <file> --repo Pascold/DBDock
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-checksums: dist/SHA256SUMS.txt
 
       - name: Extract release notes from CHANGELOG.md
         run: |
