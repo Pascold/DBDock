@@ -31,6 +31,18 @@ impl DbDockApp {
                     .docker_check
                     .as_ref()
                     .is_some_and(DockerCheck::is_ready);
+                if cards::primary_button(
+                    ui,
+                    ready,
+                    &format!("+  {}", t("top.add_database")),
+                    theme::ACCENT_COLOR,
+                )
+                .on_hover_text(t("top.add_database_hint"))
+                .clicked()
+                {
+                    actions.push(Action::OpenAddDatabase);
+                }
+                ui.add_space(4.0);
                 if ui
                     .add_enabled(ready, egui::Button::new(t("top.start_all")))
                     .clicked()
@@ -43,42 +55,42 @@ impl DbDockApp {
                 {
                     actions.push(Action::StopAll);
                 }
-                if ui
-                    .add_enabled(ready, egui::Button::new(t("top.add_database")))
-                    .on_hover_text(t("top.add_database_hint"))
-                    .clicked()
-                {
-                    actions.push(Action::OpenAddDatabase);
-                }
-                ui.separator();
-                if ui
-                    .button(t("top.open_data_folder"))
-                    .on_hover_text(self.paths.base().display().to_string())
-                    .clicked()
-                {
-                    actions.push(Action::OpenFolder(self.paths.base().to_path_buf()));
-                }
-                if ui
-                    .add_enabled(ready, egui::Button::new(t("top.images")))
-                    .on_hover_text(t("top.images_hint"))
-                    .clicked()
-                {
-                    actions.push(Action::OpenImages);
-                }
-                if ui
-                    .button(t("top.export_compose"))
-                    .on_hover_text(t("top.export_compose_hint"))
-                    .clicked()
-                {
-                    actions.push(Action::ExportCompose);
-                }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (label, next) = match self.config.theme {
+                    // Everything used now and then: folders, images, look.
+                    let more = ui.add(cards::DotsButton).on_hover_text(t("top.more"));
+                    egui::Popup::menu(&more).show(|ui| {
+                        ui.set_min_width(220.0);
+                        if cards::menu_item(ui, true, t("top.open_data_folder")) {
+                            actions.push(Action::OpenFolder(self.paths.base().to_path_buf()));
+                        }
+                        if cards::menu_item(ui, ready, t("top.images")) {
+                            actions.push(Action::OpenImages);
+                        }
+                        if cards::menu_item(ui, true, t("top.export_compose")) {
+                            actions.push(Action::ExportCompose);
+                        }
+                        ui.separator();
+                        let mut stop = self.config.stop_on_exit;
+                        if ui
+                            .checkbox(&mut stop, t("footer.stop_on_exit"))
+                            .on_hover_text(t("footer.stop_on_exit_hint"))
+                            .changed()
+                        {
+                            actions.push(Action::SetStopOnExit(stop));
+                        }
+                    });
+                    // Sun in the dark theme (switch to light), moon in the
+                    // light one.
+                    let (hint, next) = match self.config.theme {
                         Theme::Dark => (t("top.theme_light"), Theme::Light),
                         Theme::Light => (t("top.theme_dark"), Theme::Dark),
                     };
-                    if ui.button(label).clicked() {
+                    if ui
+                        .add(ThemeButton(self.config.theme))
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
                         actions.push(Action::SetTheme(next));
                     }
                     language_switch(ui, actions);
@@ -139,6 +151,56 @@ impl DbDockApp {
         if !open {
             self.output_window = None;
         }
+    }
+}
+
+/// Theme switch drawn as a sun (in the dark theme) or a moon (in the light
+/// one), so it does not depend on emoji fonts.
+struct ThemeButton(Theme);
+
+impl egui::Widget for ThemeButton {
+    fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        let size = egui::Vec2::splat(ui.spacing().interact_size.y + 4.0);
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        if ui.is_rect_visible(rect) {
+            let visuals = ui.style().interact(&response);
+            let background = if response.hovered() {
+                ui.painter()
+                    .rect_filled(rect, egui::CornerRadius::same(6), visuals.bg_fill);
+                visuals.bg_fill
+            } else {
+                ui.visuals().panel_fill
+            };
+            let color = visuals.fg_stroke.color;
+            let c = rect.center();
+            let painter = ui.painter();
+            match self.0 {
+                Theme::Dark => {
+                    // Sun: a disc and eight rays.
+                    let r = rect.height() * 0.16;
+                    painter.circle_filled(c, r, color);
+                    for i in 0..8 {
+                        let angle = i as f32 * std::f32::consts::TAU / 8.0;
+                        let dir = egui::Vec2::angled(angle);
+                        painter.line_segment(
+                            [c + dir * (r + 2.5), c + dir * (r + 5.5)],
+                            egui::Stroke::new(1.6, color),
+                        );
+                    }
+                }
+                Theme::Light => {
+                    // Moon: a disc with an offset disc of the background cut out.
+                    let r = rect.height() * 0.28;
+                    painter.circle_filled(c, r, color);
+                    painter.circle_filled(
+                        c + egui::vec2(r * 0.55, -r * 0.45),
+                        r * 0.85,
+                        background,
+                    );
+                }
+            }
+        }
+        response
     }
 }
 
@@ -224,14 +286,6 @@ impl DbDockApp {
                         .changed()
                     {
                         actions.push(Action::SetCheckUpdates(check));
-                    }
-                    let mut stop = self.config.stop_on_exit;
-                    if ui
-                        .checkbox(&mut stop, t("footer.stop_on_exit"))
-                        .on_hover_text(t("footer.stop_on_exit_hint"))
-                        .changed()
-                    {
-                        actions.push(Action::SetStopOnExit(stop));
                     }
                 });
             });

@@ -56,6 +56,8 @@ pub fn status_color(status: EngineStatus, dark: bool) -> Color32 {
 pub const OK_COLOR: Color32 = Color32::from_rgb(0x3D, 0xB8, 0x5C);
 pub const ERROR_COLOR: Color32 = Color32::from_rgb(0xE0, 0x4F, 0x4F);
 pub const WARNING_COLOR: Color32 = Color32::from_rgb(0xE6, 0xA2, 0x17);
+/// Colour of the main action outside the cards ("Add database").
+pub const ACCENT_COLOR: Color32 = Color32::from_rgb(0x1F, 0x6F, 0xC5);
 
 /// Spacing and shapes shared by the light and dark themes.
 pub fn apply_style(ctx: &egui::Context) {

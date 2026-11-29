@@ -39,7 +39,7 @@ masz go zainstalowanego.
   (Gotowa, Uruchamianie, Zatrzymana, ...) z healthchecków kontenerów.
 - **Uruchamianie z DBDock**: zaznacz je w **Ustawieniach** bazy, a ta baza
   wystartuje przy każdym otwarciu DBDock. **Zatrzymuj bazy przy zamykaniu**
-  na pasku stanu zatrzymuje je, gdy zamykasz DBDock.
+  w menu ⋮ na górnym pasku zatrzymuje je, gdy zamykasz DBDock.
 - **Konsola**: otwiera w terminalu klienta danej bazy (psql, mysql, mariadb,
   sqlcmd, isql, sqlite3, mongosh, redis-cli), od razu zalogowanego. Nie
   trzeba niczego instalować na komputerze.
@@ -161,8 +161,8 @@ gh attestation verify dbdock-vX.Y.Z-windows-x86_64.exe --repo Pascold/DBDock
    **Kopiuj**, żeby skopiować connection string.
 4. **Zatrzymaj** zachowuje dane, **Resetuj dane** je usuwa (po
    potwierdzeniu), **Logi** pokazują wyjście bazy.
-5. Pole wyboru na karcie włącza lub wyłącza bazę dla **Uruchom włączone**
-   i dla eksportowanego pliku compose.
+5. **Włączona** w menu ⋮ karty włącza lub wyłącza bazę dla **Uruchom
+   włączone** i dla eksportowanego pliku compose.
 
 Zmiana ustawień istniejącej bazy: **Zastosuj i zrestartuj** tworzy kontener
 od nowa. Nazwa bazy, użytkownik i hasła są używane tylko przy tworzeniu
@@ -178,7 +178,7 @@ danych, więc po ich zmianie wybierz **Zastosuj i zresetuj dane**.
 
 Zawiera `config.toml`, `window.ron` (rozmiar i pozycja okna), wygenerowany
 `docker-compose.yml`, skrypty seed i folder
-`sqlite`. Otwiera go przycisk **Otwórz folder danych** na górnym pasku.
+`sqlite`. Otwiera go **Otwórz folder danych** w menu ⋮ na górnym pasku.
 Zmienna środowiskowa `DBDOCK_HOME` pozwala użyć innego folderu.
 
 > **Hasła są zapisywane jawnym tekstem** w `config.toml` i

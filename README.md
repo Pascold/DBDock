@@ -39,7 +39,7 @@ you, so you don't need to know Docker. You only need to have it installed.
   the containers' healthchecks.
 - **Start with DBDock**: tick it in a database's **Settings** and that
   database starts whenever DBDock opens. **Stop databases on exit** in the
-  status bar stops them again when DBDock closes.
+  ⋮ menu of the top bar stops them again when DBDock closes.
 - **Console**: opens the database's own client (psql, mysql, mariadb,
   sqlcmd, isql, sqlite3, mongosh, redis-cli) in a terminal, already logged
   in. Nothing to install on your computer.
@@ -157,7 +157,7 @@ gh attestation verify dbdock-vX.Y.Z-windows-x86_64.exe --repo Pascold/DBDock
    copy the connection string.
 4. **Stop** keeps the data, **Reset data** deletes it (after a confirmation),
    **Logs** shows the database output.
-5. Use the checkbox on a card to enable or disable a database for
+5. **Enabled** in a card's ⋮ menu includes or leaves out a database for
    **Start all enabled** and for the exported compose file.
 
 Changing settings of an existing database: **Apply and restart** recreates
@@ -174,7 +174,7 @@ is created, so after changing them choose **Apply and reset data**.
 
 It contains `config.toml`, `window.ron` (window size and position), the
 generated `docker-compose.yml`, the seed
-scripts and the `sqlite` folder. **Open data folder** in the top bar opens it.
+scripts and the `sqlite` folder. **Open data folder** in the ⋮ menu of the top bar opens it.
 Set the environment variable `DBDOCK_HOME` to use another folder.
 
 > **Passwords are stored in plain text** in `config.toml` and

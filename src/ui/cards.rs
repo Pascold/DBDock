@@ -2,7 +2,7 @@
 
 use egui::{Color32, CornerRadius, RichText, Stroke, Vec2};
 
-use super::theme::{engine_color, engine_monogram, status_color, WARNING_COLOR};
+use super::theme::{engine_color, engine_monogram, status_color, ERROR_COLOR, WARNING_COLOR};
 use crate::app::{Action, DbDockApp};
 use crate::config::{Database, View};
 use crate::docker::diagnose::Diagnosis;
@@ -13,7 +13,7 @@ use crate::i18n::{t, tf};
 
 const MIN_CARD_WIDTH: f32 = 300.0;
 /// Inner margins and stroke of the card frame.
-const CARD_FRAME: f32 = 26.0;
+const CARD_FRAME: f32 = 30.0;
 const CARD_SPACING: f32 = 12.0;
 
 /// Direction of an [`ArrowButton`].
@@ -29,13 +29,13 @@ struct ArrowButton(Arrow);
 
 impl egui::Widget for ArrowButton {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
-        let size = Vec2::splat(ui.spacing().interact_size.y);
+        let size = Vec2::splat(ui.spacing().interact_size.y + 4.0);
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
         if ui.is_rect_visible(rect) {
             let visuals = ui.style().interact(&response);
             if response.hovered() && ui.is_enabled() {
                 ui.painter()
-                    .rect_filled(rect, visuals.corner_radius, visuals.bg_fill);
+                    .rect_filled(rect, CornerRadius::same(6), visuals.bg_fill);
             }
             let color = if ui.is_enabled() {
                 visuals.fg_stroke.color
@@ -43,23 +43,80 @@ impl egui::Widget for ArrowButton {
                 ui.visuals().weak_text_color().gamma_multiply(0.5)
             };
             let c = rect.center();
-            let (w, h) = (rect.width() * 0.14, rect.height() * 0.24);
+            let (w, h) = (rect.width() * 0.12, rect.height() * 0.2);
             let points = match self.0 {
-                Arrow::Left => [
+                Arrow::Left => vec![
                     c + Vec2::new(w, -h),
                     c + Vec2::new(-w, 0.0),
                     c + Vec2::new(w, h),
                 ],
-                Arrow::Right => [
+                Arrow::Right => vec![
                     c + Vec2::new(-w, -h),
                     c + Vec2::new(w, 0.0),
                     c + Vec2::new(-w, h),
                 ],
             };
-            ui.painter().line(points.to_vec(), Stroke::new(1.8, color));
+            ui.painter().line(points, Stroke::new(1.8, color));
         }
         response
     }
+}
+
+/// Round button with three drawn dots that opens the menu of a database.
+/// Drawn, so it does not depend on symbol glyphs in the fonts.
+pub(crate) struct DotsButton;
+
+impl egui::Widget for DotsButton {
+    fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        let size = Vec2::splat(ui.spacing().interact_size.y + 4.0);
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        if ui.is_rect_visible(rect) {
+            let visuals = ui.style().interact(&response);
+            if response.hovered() || response.has_focus() {
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::same(6), visuals.bg_fill);
+            }
+            let gap = rect.height() * 0.2;
+            for step in [-1.0, 0.0, 1.0] {
+                ui.painter().circle_filled(
+                    rect.center() + Vec2::new(0.0, step * gap),
+                    1.9,
+                    visuals.fg_stroke.color,
+                );
+            }
+        }
+        response
+    }
+}
+
+/// A menu entry; closes the menu when clicked.
+pub(crate) fn menu_item(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    label: impl Into<egui::WidgetText>,
+) -> bool {
+    let clicked = ui
+        .add_enabled(enabled, egui::Button::new(label).frame(false))
+        .clicked();
+    if clicked {
+        ui.close();
+    }
+    clicked
+}
+
+/// The main action of a card: filled with the engine colour.
+pub(crate) fn primary_button(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    label: &str,
+    color: Color32,
+) -> egui::Response {
+    ui.add_enabled(
+        enabled,
+        egui::Button::new(RichText::new(label).color(Color32::WHITE).strong())
+            .fill(color)
+            .min_size(Vec2::new(86.0, 0.0)),
+    )
 }
 
 pub fn status_text(status: EngineStatus) -> &'static str {
@@ -181,14 +238,14 @@ impl DbDockApp {
         });
     }
 
-    /// Compact view: one row per database with its status and the most used
-    /// actions; the rest is in the "…" menu.
+    /// Compact view: one row per database with its status, the main action,
+    /// connection, console and the menu.
     fn list(&self, ui: &mut egui::Ui, shown: &[&Database], actions: &mut Vec<Action>) {
         egui::Grid::new("database-list")
-            .num_columns(5)
+            .num_columns(4)
             .striped(true)
-            .spacing([14.0, 8.0])
-            .min_row_height(30.0)
+            .spacing([16.0, 6.0])
+            .min_row_height(34.0)
             .show(ui, |ui| {
                 for db in shown {
                     self.list_row(ui, db, actions);
@@ -198,247 +255,45 @@ impl DbDockApp {
     }
 
     fn list_row(&self, ui: &mut egui::Ui, db: &Database, actions: &mut Vec<Action>) {
-        let id = db.engine;
-        let key = &db.id;
-        let engine = id.engine();
-        let settings = &db.settings;
-        let status = self.status(key);
-        let running_op = self.running_op(key);
-        let busy = running_op.is_some();
-        let dark = ui.visuals().dark_mode;
-
-        // Enabled switch and badge.
         ui.horizontal(|ui| {
-            let mut enabled = settings.enabled;
-            if ui
-                .add_enabled(!busy, egui::Checkbox::without_text(&mut enabled))
-                .on_hover_text(t("card.enabled"))
-                .changed()
-            {
-                actions.push(Action::SetEnabled(key.clone(), enabled));
+            if !db.settings.enabled {
+                ui.multiply_opacity(0.55);
             }
-            small_badge(ui, id);
-        });
-
-        // Name and details.
-        ui.horizontal(|ui| {
-            if !settings.enabled {
-                ui.multiply_opacity(0.6);
-            }
+            small_badge(ui, db.engine);
             ui.label(RichText::new(&db.name).strong());
             ui.label(RichText::new(details(db)).weak());
         });
-
-        // Status, progress or the problem.
-        ui.horizontal(|ui| {
-            if let Some(op) = running_op {
-                ui.spinner();
-                let label = match op.pull {
-                    Some(pull) if pull.extracting => t("card.pull_extracting").to_owned(),
-                    Some(pull) => tf(
-                        "card.pull_progress",
-                        &[("percent", &((pull.fraction() * 100.0) as u32))],
-                    ),
-                    None => format!("{}…", crate::app::kind_text(op.kind)),
-                };
-                if ui
-                    .link(label)
-                    .on_hover_text(t("card.show_output"))
-                    .clicked()
-                {
-                    actions.push(Action::ShowOutput(op.id));
-                }
-            } else {
-                let color = status_color(status, dark);
-                super::dot(ui, color);
-                let label = ui.label(RichText::new(status_text(status)).color(color));
-                if let Some(diagnosis) = engine_diagnosis(db, &self.containers) {
-                    label.on_hover_text(&diagnosis.text);
-                    ui.colored_label(WARNING_COLOR, "⚠")
-                        .on_hover_text(&diagnosis.text);
-                }
-            }
-        });
-
-        // Usage.
+        ui.horizontal(|ui| self.status_line(ui, db, actions, true));
         ui.label(
-            RichText::new(self.usage_text(key).unwrap_or_default())
+            RichText::new(self.usage_text(&db.id).unwrap_or_default())
                 .small()
                 .weak(),
         );
-
-        // Main action, connection and the rest in a menu.
         ui.horizontal(|ui| {
-            let can_act = settings.enabled && !busy;
-            let up = status.is_up();
-            if id == EngineId::InterBase
-                && (!self.config.interbase_licensed || status == EngineStatus::LicenseRequired)
-            {
-                if ui
-                    .add_enabled(!busy, egui::Button::new(t("card.setup_license")))
-                    .clicked()
-                {
-                    actions.push(Action::OpenInterBaseWizard);
-                }
-            } else if id == EngineId::Sqlite {
-                if ui
-                    .add_enabled(
-                        can_act && !status.is_created(),
-                        egui::Button::new(t("card.create_file")),
-                    )
-                    .clicked()
-                {
-                    actions.push(Action::Op(OpKind::Start, vec![key.clone()]));
-                }
-            } else if up {
-                if ui
-                    .add_enabled(can_act, egui::Button::new(t("card.stop")))
-                    .clicked()
-                {
-                    actions.push(Action::Op(OpKind::Stop, vec![key.clone()]));
-                }
-            } else if ui
-                .add_enabled(can_act, egui::Button::new(t("card.start")))
-                .clicked()
-            {
-                actions.push(Action::Op(OpKind::Start, vec![key.clone()]));
-            }
-            if ui.button(t("card.connection")).clicked() {
-                actions.push(Action::OpenConnection(key.clone()));
-            }
-            if ui
-                .button(t("common.copy"))
-                .on_hover_text(t("card.copy_hint"))
-                .clicked()
-            {
-                actions.push(Action::CopyConnection(key.clone()));
-            }
-            ui.menu_button("…", |ui| {
-                let mut item = |ui: &mut egui::Ui, enabled: bool, label: &str, action: Action| {
-                    if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
-                        actions.push(action);
-                        ui.close();
-                    }
-                };
-                item(
-                    ui,
-                    !busy,
-                    t("card.settings"),
-                    Action::OpenSettings(key.clone()),
-                );
-                if engine.console_args(db).is_some() {
-                    item(
-                        ui,
-                        self.console_ready(db),
-                        t("card.console"),
-                        Action::OpenConsole(key.clone()),
-                    );
-                }
-                if id != EngineId::Sqlite {
-                    item(
-                        ui,
-                        settings.enabled && !busy && status.is_created(),
-                        t("card.restart"),
-                        Action::Op(OpKind::Restart, vec![key.clone()]),
-                    );
-                }
-                item(
-                    ui,
-                    status.is_created(),
-                    t("card.logs"),
-                    Action::OpenLogs(key.clone()),
-                );
-                if id == EngineId::Sqlite {
-                    item(
-                        ui,
-                        true,
-                        t("common.open_folder"),
-                        Action::OpenFolder(self.paths.sqlite_dir(key)),
-                    );
-                }
-                if engine.custom_scripts() {
-                    item(
-                        ui,
-                        true,
-                        t("card.scripts_open"),
-                        Action::OpenFolder(self.paths.scripts_dir(key)),
-                    );
-                    item(
-                        ui,
-                        !busy && engine.run_scripts_args(db).is_some(),
-                        t("card.scripts_run"),
-                        Action::RunScripts(key.clone()),
-                    );
-                }
-                if crate::snapshots::supported(id) {
-                    item(
-                        ui,
-                        !busy,
-                        t("card.snapshots"),
-                        Action::OpenSnapshots(key.clone()),
-                    );
-                }
-                item(
-                    ui,
-                    !busy && self.config.can_add(id),
-                    t("card.duplicate"),
-                    Action::DuplicateDatabase(key.clone()),
-                );
-                ui.separator();
-                let (first, last) = self.edges(key);
-                item(
-                    ui,
-                    !first,
-                    t("card.move_up"),
-                    Action::MoveDatabase(key.clone(), -1),
-                );
-                item(
-                    ui,
-                    !last,
-                    t("card.move_down"),
-                    Action::MoveDatabase(key.clone(), 1),
-                );
-                ui.separator();
-                item(
-                    ui,
-                    !busy && status.is_created(),
-                    t("card.reset"),
-                    Action::ConfirmReset(key.clone()),
-                );
-                item(
-                    ui,
-                    !busy,
-                    t("card.remove"),
-                    Action::ConfirmRemove(key.clone()),
-                );
-            });
+            self.main_actions(ui, db, actions);
+            self.menu_button(ui, db, actions);
         });
     }
 
+    /// A card: header with the menu, status, and the most used actions.
     fn card(&self, ui: &mut egui::Ui, db: &Database, width: f32, actions: &mut Vec<Action>) {
         let id = db.engine;
-        let key = &db.id;
-        let engine = id.engine();
-        let settings = &db.settings;
-        let status = self.status(key);
-        let running_op = self.running_op(key);
-        let busy = running_op.is_some();
-        let dark = ui.visuals().dark_mode;
         let accent = engine_color(id);
+        let running_op = self.running_op(&db.id);
 
         let frame = egui::Frame::group(ui.style())
             .fill(ui.visuals().faint_bg_color)
-            .stroke(Stroke::new(1.0, accent.gamma_multiply(0.6)))
-            .corner_radius(CornerRadius::same(8))
-            .inner_margin(12.0);
+            .stroke(Stroke::new(1.0, accent.gamma_multiply(0.5)))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(14.0);
         frame.show(ui, |ui| {
             ui.vertical(|ui| {
                 ui.set_width(width - CARD_FRAME);
-                if !settings.enabled {
-                    ui.multiply_opacity(0.6);
+                if !db.settings.enabled {
+                    ui.multiply_opacity(0.55);
                 }
 
-                // Header: badge, name, enabled switch.
+                // Header: badge, name and details, menu.
                 ui.horizontal(|ui| {
                     badge(ui, id);
                     ui.vertical(|ui| {
@@ -446,58 +301,31 @@ impl DbDockApp {
                         ui.label(RichText::new(details(db)).weak());
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-                        let mut enabled = settings.enabled;
-                        let toggle = ui
-                            .add_enabled(!busy, egui::Checkbox::without_text(&mut enabled))
-                            .on_hover_text(t("card.enabled"));
-                        if toggle.changed() {
-                            actions.push(Action::SetEnabled(key.clone(), enabled));
-                        }
+                        self.menu_button(ui, db, actions);
                         // Right to left: later first.
-                        let (first, last) = self.edges(key);
+                        let (first, last) = self.edges(&db.id);
                         if ui
                             .add_enabled(!last, ArrowButton(Arrow::Right))
                             .on_hover_text(t("card.move_later"))
                             .clicked()
                         {
-                            actions.push(Action::MoveDatabase(key.clone(), 1));
+                            actions.push(Action::MoveDatabase(db.id.clone(), 1));
                         }
                         if ui
                             .add_enabled(!first, ArrowButton(Arrow::Left))
                             .on_hover_text(t("card.move_earlier"))
                             .clicked()
                         {
-                            actions.push(Action::MoveDatabase(key.clone(), -1));
+                            actions.push(Action::MoveDatabase(db.id.clone(), -1));
                         }
                     });
                 });
-                ui.add_space(6.0);
+                ui.add_space(10.0);
 
-                // Status line.
+                // Status and disk usage.
                 ui.horizontal(|ui| {
-                    if let Some(op) = running_op {
-                        ui.spinner();
-                        let label = match op.pull {
-                            Some(pull) if pull.extracting => t("card.pull_extracting").to_owned(),
-                            Some(pull) => tf(
-                                "card.pull_progress",
-                                &[("percent", &((pull.fraction() * 100.0) as u32))],
-                            ),
-                            None => format!("{}…", crate::app::kind_text(op.kind)),
-                        };
-                        if ui
-                            .link(label)
-                            .on_hover_text(t("card.show_output"))
-                            .clicked()
-                        {
-                            actions.push(Action::ShowOutput(op.id));
-                        }
-                    } else {
-                        let color = status_color(status, dark);
-                        super::dot(ui, color);
-                        ui.label(RichText::new(status_text(status)).color(color).strong());
-                    }
-                    if let Some(text) = self.usage_text(key) {
+                    self.status_line(ui, db, actions, false);
+                    if let Some(text) = self.usage_text(&db.id) {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(RichText::new(text).small().weak())
                                 .on_hover_text(t("card.usage_hint"));
@@ -505,17 +333,6 @@ impl DbDockApp {
                     }
                 });
                 if let Some(pull) = running_op.and_then(|op| op.pull) {
-                    let text = if pull.total > 0 {
-                        tf(
-                            "card.pull_bytes",
-                            &[
-                                ("current", &crate::snapshots::format_size(pull.current)),
-                                ("total", &crate::snapshots::format_size(pull.total)),
-                            ],
-                        )
-                    } else {
-                        String::new()
-                    };
                     ui.add(
                         egui::ProgressBar::new(pull.fraction())
                             .desired_height(6.0)
@@ -525,174 +342,234 @@ impl DbDockApp {
                         "card.pull_layers",
                         &[("done", &pull.layers_done), ("count", &pull.layers)],
                     ));
-                    if !text.is_empty() {
-                        ui.label(RichText::new(text).small().weak());
+                    if pull.total > 0 {
+                        ui.label(
+                            RichText::new(tf(
+                                "card.pull_bytes",
+                                &[
+                                    ("current", &crate::snapshots::format_size(pull.current)),
+                                    ("total", &crate::snapshots::format_size(pull.total)),
+                                ],
+                            ))
+                            .small()
+                            .weak(),
+                        );
                     }
                 }
                 if running_op.is_none() {
                     if let Some(diagnosis) = engine_diagnosis(db, &self.containers) {
-                        diagnosis_ui(ui, key, diagnosis, busy, actions);
+                        diagnosis_ui(ui, &db.id, diagnosis, false, actions);
                     }
                 }
-                ui.add_space(6.0);
+                if id.engine().amd64_only() && cfg!(target_arch = "aarch64") {
+                    ui.colored_label(WARNING_COLOR, emulation_warning());
+                }
+                ui.add_space(10.0);
 
-                // Main actions.
-                ui.horizontal_wrapped(|ui| {
-                    let can_act = settings.enabled && !busy;
-                    let up = status.is_up();
-                    if id == EngineId::InterBase
-                        && (!self.config.interbase_licensed
-                            || status == EngineStatus::LicenseRequired)
-                    {
-                        if ui
-                            .add_enabled(!busy, egui::Button::new(t("card.setup_license")))
-                            .clicked()
-                        {
-                            actions.push(Action::OpenInterBaseWizard);
-                        }
-                        return;
-                    }
-                    if id == EngineId::Sqlite {
-                        // No server: "start" creates the file once.
-                        let can_create = can_act && !status.is_created();
-                        if ui
-                            .add_enabled(can_create, egui::Button::new(t("card.create_file")))
-                            .clicked()
-                        {
-                            actions.push(Action::Op(OpKind::Start, vec![key.clone()]));
-                        }
-                        if ui.button(t("common.open_folder")).clicked() {
-                            actions.push(Action::OpenFolder(self.paths.sqlite_dir(key)));
-                        }
-                        return;
-                    }
-                    if ui
-                        .add_enabled(can_act && !up, egui::Button::new(t("card.start")))
-                        .clicked()
-                    {
-                        actions.push(Action::Op(OpKind::Start, vec![key.clone()]));
-                    }
-                    if ui
-                        .add_enabled(can_act && up, egui::Button::new(t("card.stop")))
-                        .clicked()
-                    {
-                        actions.push(Action::Op(OpKind::Stop, vec![key.clone()]));
-                    }
-                    if ui
-                        .add_enabled(
-                            can_act && status.is_created(),
-                            egui::Button::new(t("card.restart")),
-                        )
-                        .clicked()
-                    {
-                        actions.push(Action::Op(OpKind::Restart, vec![key.clone()]));
-                    }
-                });
-                if engine.amd64_only() && cfg!(target_arch = "aarch64") {
-                    ui.colored_label(super::theme::WARNING_COLOR, emulation_warning());
-                }
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .add_enabled(!busy, egui::Button::new(t("card.settings")))
-                        .clicked()
-                    {
-                        actions.push(Action::OpenSettings(key.clone()));
-                    }
-                    if ui.button(t("card.connection")).clicked() {
-                        actions.push(Action::OpenConnection(key.clone()));
-                    }
-                    if ui
-                        .button(t("common.copy"))
-                        .on_hover_text(t("card.copy_hint"))
-                        .clicked()
-                    {
-                        actions.push(Action::CopyConnection(key.clone()));
-                    }
-                    if engine.console_args(db).is_some()
-                        && ui
-                            .add_enabled(
-                                self.console_ready(db),
-                                egui::Button::new(t("card.console")),
-                            )
-                            .on_hover_text(t("card.console_hint"))
-                            .on_disabled_hover_text(t("card.console_hint"))
-                            .clicked()
-                    {
-                        actions.push(Action::OpenConsole(key.clone()));
-                    }
-                    if ui
-                        .add_enabled(status.is_created(), egui::Button::new(t("card.logs")))
-                        .clicked()
-                    {
-                        actions.push(Action::OpenLogs(key.clone()));
-                    }
-                    if engine.custom_scripts() {
-                        ui.menu_button(t("card.scripts"), |ui| {
-                            // The folder is read only while the menu is open.
-                            let count = crate::compose::user_scripts(&self.paths, db).len();
-                            let ext = engine.script_extension();
-                            ui.label(
-                                RichText::new(tf(
-                                    "card.scripts_hint",
-                                    &[("count", &count), ("ext", &ext)],
-                                ))
-                                .weak(),
-                            );
-                            ui.separator();
-                            if ui.button(t("card.scripts_open")).clicked() {
-                                actions.push(Action::OpenFolder(self.paths.scripts_dir(key)));
-                                ui.close();
-                            }
-                            let can_run =
-                                !busy && count > 0 && engine.run_scripts_args(db).is_some();
-                            if ui
-                                .add_enabled(can_run, egui::Button::new(t("card.scripts_run")))
-                                .on_hover_text(t("card.scripts_run_hint"))
-                                .clicked()
-                            {
-                                actions.push(Action::RunScripts(key.clone()));
-                                ui.close();
-                            }
-                        });
-                    }
-                    if crate::snapshots::supported(id)
-                        && ui
-                            .add_enabled(!busy, egui::Button::new(t("card.snapshots")))
-                            .on_hover_text(t("card.snapshots_hint"))
-                            .clicked()
-                    {
-                        actions.push(Action::OpenSnapshots(key.clone()));
-                    }
-                    if ui
-                        .add_enabled(
-                            !busy && self.config.can_add(id),
-                            egui::Button::new(t("card.duplicate")),
-                        )
-                        .on_hover_text(t("card.duplicate_hint"))
-                        .clicked()
-                    {
-                        actions.push(Action::DuplicateDatabase(key.clone()));
-                    }
-                    if ui
-                        .add_enabled(
-                            !busy && status.is_created(),
-                            egui::Button::new(t("card.reset")),
-                        )
-                        .on_hover_text(t("card.reset_hint"))
-                        .clicked()
-                    {
-                        actions.push(Action::ConfirmReset(key.clone()));
-                    }
-                    if ui
-                        .add_enabled(!busy, egui::Button::new(t("card.remove")))
-                        .on_hover_text(t("card.remove_hint"))
-                        .clicked()
-                    {
-                        actions.push(Action::ConfirmRemove(key.clone()));
-                    }
-                });
+                ui.horizontal_wrapped(|ui| self.main_actions(ui, db, actions));
             })
         });
+    }
+
+    /// Status light and text, or the running operation with its progress.
+    /// `compact` shows a problem as a warning sign with the text on hover.
+    fn status_line(
+        &self,
+        ui: &mut egui::Ui,
+        db: &Database,
+        actions: &mut Vec<Action>,
+        compact: bool,
+    ) {
+        if let Some(op) = self.running_op(&db.id) {
+            ui.spinner();
+            let label = match op.pull {
+                Some(pull) if pull.extracting => t("card.pull_extracting").to_owned(),
+                Some(pull) => tf(
+                    "card.pull_progress",
+                    &[("percent", &((pull.fraction() * 100.0) as u32))],
+                ),
+                None => format!("{}…", crate::app::kind_text(op.kind)),
+            };
+            if ui
+                .link(label)
+                .on_hover_text(t("card.show_output"))
+                .clicked()
+            {
+                actions.push(Action::ShowOutput(op.id));
+            }
+            return;
+        }
+        let status = self.status(&db.id);
+        let color = status_color(status, ui.visuals().dark_mode);
+        super::dot(ui, color);
+        let label = ui.label(RichText::new(status_text(status)).color(color).strong());
+        if compact {
+            if let Some(diagnosis) = engine_diagnosis(db, &self.containers) {
+                label.on_hover_text(&diagnosis.text);
+                ui.colored_label(WARNING_COLOR, "⚠")
+                    .on_hover_text(&diagnosis.text);
+            }
+        }
+    }
+
+    /// Start or stop (or what the engine needs instead), connection details
+    /// and the console.
+    fn main_actions(&self, ui: &mut egui::Ui, db: &Database, actions: &mut Vec<Action>) {
+        let id = db.engine;
+        let key = &db.id;
+        let status = self.status(key);
+        let busy = self.running_op(key).is_some();
+        let can_act = db.settings.enabled && !busy;
+        let accent = engine_color(id);
+
+        if !db.settings.enabled {
+            if primary_button(ui, !busy, t("card.enable"), accent)
+                .on_hover_text(t("card.enable_hint"))
+                .clicked()
+            {
+                actions.push(Action::SetEnabled(key.clone(), true));
+            }
+        } else if id == EngineId::InterBase
+            && (!self.config.interbase_licensed || status == EngineStatus::LicenseRequired)
+        {
+            if primary_button(ui, !busy, t("card.setup_license"), accent).clicked() {
+                actions.push(Action::OpenInterBaseWizard);
+            }
+        } else if id == EngineId::Sqlite {
+            // No server: "start" creates the file once.
+            if !status.is_created() {
+                if primary_button(ui, can_act, t("card.create_file"), accent).clicked() {
+                    actions.push(Action::Op(OpKind::Start, vec![key.clone()]));
+                }
+            } else if ui.button(t("common.open_folder")).clicked() {
+                actions.push(Action::OpenFolder(self.paths.sqlite_dir(key)));
+            }
+        } else if status.is_up() {
+            if ui
+                .add_enabled(
+                    can_act,
+                    egui::Button::new(t("card.stop")).min_size(Vec2::new(86.0, 0.0)),
+                )
+                .clicked()
+            {
+                actions.push(Action::Op(OpKind::Stop, vec![key.clone()]));
+            }
+        } else if primary_button(ui, can_act, t("card.start"), accent).clicked() {
+            actions.push(Action::Op(OpKind::Start, vec![key.clone()]));
+        }
+
+        if ui.button(t("card.connection")).clicked() {
+            actions.push(Action::OpenConnection(key.clone()));
+        }
+        if id.engine().console_args(db).is_some()
+            && ui
+                .add_enabled(self.console_ready(db), egui::Button::new(t("card.console")))
+                .on_hover_text(t("card.console_hint"))
+                .on_disabled_hover_text(t("card.console_hint"))
+                .clicked()
+        {
+            actions.push(Action::OpenConsole(key.clone()));
+        }
+    }
+
+    /// The ⋮ button and its menu with everything else.
+    fn menu_button(&self, ui: &mut egui::Ui, db: &Database, actions: &mut Vec<Action>) {
+        let response = ui.add(DotsButton).on_hover_text(t("card.more"));
+        egui::Popup::menu(&response).show(|ui| {
+            ui.set_min_width(220.0);
+            self.db_menu(ui, db, actions);
+        });
+    }
+
+    fn db_menu(&self, ui: &mut egui::Ui, db: &Database, actions: &mut Vec<Action>) {
+        let id = db.engine;
+        let key = &db.id;
+        let engine = id.engine();
+        let status = self.status(key);
+        let busy = self.running_op(key).is_some();
+
+        if menu_item(ui, !busy, t("card.settings")) {
+            actions.push(Action::OpenSettings(key.clone()));
+        }
+        if id != EngineId::Sqlite
+            && menu_item(
+                ui,
+                db.settings.enabled && !busy && status.is_created(),
+                t("card.restart"),
+            )
+        {
+            actions.push(Action::Op(OpKind::Restart, vec![key.clone()]));
+        }
+        if menu_item(ui, status.is_created(), t("card.logs")) {
+            actions.push(Action::OpenLogs(key.clone()));
+        }
+        if menu_item(ui, true, t("card.copy_hint")) {
+            actions.push(Action::CopyConnection(key.clone()));
+        }
+        if engine.custom_scripts() {
+            ui.menu_button(t("card.scripts"), |ui| {
+                // The folder is read only while the menu is open.
+                let count = crate::compose::user_scripts(&self.paths, db).len();
+                let ext = engine.script_extension();
+                ui.set_max_width(320.0);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(tf("card.scripts_hint", &[("count", &count), ("ext", &ext)]))
+                            .weak()
+                            .small(),
+                    )
+                    .wrap(),
+                );
+                ui.separator();
+                if menu_item(ui, true, t("card.scripts_open")) {
+                    actions.push(Action::OpenFolder(self.paths.scripts_dir(key)));
+                }
+                let can_run = !busy && count > 0 && engine.run_scripts_args(db).is_some();
+                if menu_item(ui, can_run, t("card.scripts_run")) {
+                    actions.push(Action::RunScripts(key.clone()));
+                }
+            });
+        }
+        if crate::snapshots::supported(id) && menu_item(ui, !busy, t("card.snapshots")) {
+            actions.push(Action::OpenSnapshots(key.clone()));
+        }
+        if menu_item(ui, !busy && self.config.can_add(id), t("card.duplicate")) {
+            actions.push(Action::DuplicateDatabase(key.clone()));
+        }
+
+        ui.separator();
+        let mut enabled = db.settings.enabled;
+        if ui
+            .add_enabled(!busy, egui::Checkbox::new(&mut enabled, t("card.enabled")))
+            .on_hover_text(t("card.enabled_hint"))
+            .changed()
+        {
+            actions.push(Action::SetEnabled(key.clone(), enabled));
+            ui.close();
+        }
+        let (first, last) = self.edges(key);
+        if menu_item(ui, !first, t("card.move_earlier")) {
+            actions.push(Action::MoveDatabase(key.clone(), -1));
+        }
+        if menu_item(ui, !last, t("card.move_later")) {
+            actions.push(Action::MoveDatabase(key.clone(), 1));
+        }
+
+        ui.separator();
+        if menu_item(
+            ui,
+            !busy && status.is_created(),
+            RichText::new(t("card.reset")).color(ERROR_COLOR),
+        ) {
+            actions.push(Action::ConfirmReset(key.clone()));
+        }
+        if menu_item(
+            ui,
+            !busy,
+            RichText::new(t("card.remove")).color(ERROR_COLOR),
+        ) {
+            actions.push(Action::ConfirmRemove(key.clone()));
+        }
     }
 }
 
@@ -776,6 +653,9 @@ fn details(db: &Database) -> String {
     }
     if settings.autostart && engine.uses(Field::Autostart) {
         details.push_str(&format!("  ·  {}", t("card.autostart")));
+    }
+    if !settings.enabled {
+        details.push_str(&format!("  ·  {}", t("card.disabled")));
     }
     details
 }
