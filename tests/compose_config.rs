@@ -46,13 +46,25 @@ fn generated_compose_files_are_valid() {
     let mut config = AppConfig::default();
     assert_valid(&config);
 
-    for id in EngineId::ALL {
-        config.engine_mut(id).enabled = true;
+    for db in &mut config.databases {
+        db.settings.enabled = true;
+        match db.engine {
+            EngineId::Postgres => {
+                db.settings.version = "18".into();
+                db.settings.password = "pa$word:#x".into();
+            }
+            EngineId::MsSql | EngineId::Sqlite => db.settings.seed = false,
+            _ => {}
+        }
     }
-    let pg = config.engine_mut(EngineId::Postgres);
-    pg.version = "18".into();
-    pg.password = "pa$word:#x".into();
-    config.engine_mut(EngineId::MsSql).seed = false;
-    config.engine_mut(EngineId::Sqlite).seed = false;
+    assert_valid(&config);
+
+    // A second database of every engine that allows one.
+    for id in EngineId::ALL {
+        if config.can_add(id) {
+            let db = config.new_database(id);
+            config.databases.push(db);
+        }
+    }
     assert_valid(&config);
 }

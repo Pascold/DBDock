@@ -1,6 +1,6 @@
 use super::{defaults, mysql_family_connection, ConnectionInfo, Engine, EngineId, Field};
 use crate::compose::{self, ComposeContext, Yaml};
-use crate::config::EngineSettings;
+use crate::config::{Database, EngineSettings};
 use crate::paths::AppPaths;
 
 pub struct MySql;
@@ -54,12 +54,13 @@ impl Engine for MySql {
         format!("mysql:{}", s.version)
     }
 
-    fn services(&self, s: &EngineSettings, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {
+    fn services(&self, db: &Database, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {
+        let s = &db.settings;
         // Seed and the user's scripts, see `compose::write_files`.
         let volumes = vec![
-            compose::volume("mysql-data", "/var/lib/mysql"),
+            compose::volume(&db.volumes()[0], "/var/lib/mysql"),
             compose::bind(
-                &ctx.paths.init_dir(EngineId::MySql),
+                &ctx.paths.init_dir(&db.id),
                 "/docker-entrypoint-initdb.d",
                 true,
             ),
@@ -87,34 +88,31 @@ impl Engine for MySql {
                     5,
                 ),
             );
-        vec![("mysql".into(), service)]
+        vec![(db.id.clone(), service)]
     }
 
-    fn volumes(&self) -> &'static [&'static str] {
-        &["mysql-data"]
+    fn volume_suffixes(&self) -> &'static [&'static str] {
+        &["data"]
     }
 
     fn uses_initdb_dir(&self) -> bool {
         true
     }
 
-    fn run_scripts_args(&self, _s: &EngineSettings) -> Option<Vec<String>> {
+    fn run_scripts_args(&self, db: &Database) -> Option<Vec<String>> {
         let run = "MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" mysql -uroot \"$MYSQL_DATABASE\" < \"$f\"";
         Some(super::exec_args(
-            "mysql",
+            db.service(),
             super::scripts_loop(super::INIT_SCRIPTS, run),
         ))
-    }
-
-    fn start_services(&self) -> &'static [&'static str] {
-        &["mysql"]
     }
 
     fn seed_sql(&self) -> Option<&'static str> {
         Some(include_str!("../../assets/seed/mysql.sql"))
     }
 
-    fn connection(&self, s: &EngineSettings, _paths: &AppPaths) -> ConnectionInfo {
+    fn connection(&self, db: &Database, _paths: &AppPaths) -> ConnectionInfo {
+        let s = &db.settings;
         mysql_family_connection("mysql", s)
     }
 }
@@ -125,7 +123,7 @@ mod tests {
 
     #[test]
     fn connection_strings() {
-        let info = MySql.connection(&MySql.default_settings(), &AppPaths::new("/x"));
+        let info = MySql.connection(&Database::first(MySql.id()), &AppPaths::new("/x"));
         assert_eq!(
             info.strings,
             vec![

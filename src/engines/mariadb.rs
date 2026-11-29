@@ -1,6 +1,6 @@
 use super::{defaults, mysql_family_connection, ConnectionInfo, Engine, EngineId, Field};
 use crate::compose::{self, ComposeContext, Yaml};
-use crate::config::EngineSettings;
+use crate::config::{Database, EngineSettings};
 use crate::paths::AppPaths;
 
 pub struct MariaDb;
@@ -54,12 +54,13 @@ impl Engine for MariaDb {
         format!("mariadb:{}", s.version)
     }
 
-    fn services(&self, s: &EngineSettings, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {
+    fn services(&self, db: &Database, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {
+        let s = &db.settings;
         // Seed and the user's scripts, see `compose::write_files`.
         let volumes = vec![
-            compose::volume("mariadb-data", "/var/lib/mysql"),
+            compose::volume(&db.volumes()[0], "/var/lib/mysql"),
             compose::bind(
-                &ctx.paths.init_dir(EngineId::MariaDb),
+                &ctx.paths.init_dir(&db.id),
                 "/docker-entrypoint-initdb.d",
                 true,
             ),
@@ -80,35 +81,32 @@ impl Engine for MariaDb {
                 "healthcheck",
                 compose::healthcheck("healthcheck.sh --connect --innodb_initialized", 3, 40, 5),
             );
-        vec![("mariadb".into(), service)]
+        vec![(db.id.clone(), service)]
     }
 
-    fn volumes(&self) -> &'static [&'static str] {
-        &["mariadb-data"]
+    fn volume_suffixes(&self) -> &'static [&'static str] {
+        &["data"]
     }
 
     fn uses_initdb_dir(&self) -> bool {
         true
     }
 
-    fn run_scripts_args(&self, _s: &EngineSettings) -> Option<Vec<String>> {
+    fn run_scripts_args(&self, db: &Database) -> Option<Vec<String>> {
         let run =
             "MYSQL_PWD=\"$MARIADB_ROOT_PASSWORD\" mariadb -uroot \"$MARIADB_DATABASE\" < \"$f\"";
         Some(super::exec_args(
-            "mariadb",
+            db.service(),
             super::scripts_loop(super::INIT_SCRIPTS, run),
         ))
-    }
-
-    fn start_services(&self) -> &'static [&'static str] {
-        &["mariadb"]
     }
 
     fn seed_sql(&self) -> Option<&'static str> {
         Some(include_str!("../../assets/seed/mariadb.sql"))
     }
 
-    fn connection(&self, s: &EngineSettings, _paths: &AppPaths) -> ConnectionInfo {
+    fn connection(&self, db: &Database, _paths: &AppPaths) -> ConnectionInfo {
+        let s = &db.settings;
         mysql_family_connection("mariadb", s)
     }
 }

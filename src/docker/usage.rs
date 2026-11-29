@@ -10,6 +10,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::compose::PROJECT;
+use crate::config::{AppConfig, Database, DbId};
 use crate::engines::EngineId;
 use crate::paths::AppPaths;
 use crate::snapshots;
@@ -23,7 +24,7 @@ pub struct EngineUsage {
     pub snapshot_bytes: u64,
 }
 
-pub type Usage = BTreeMap<EngineId, EngineUsage>;
+pub type Usage = BTreeMap<DbId, EngineUsage>;
 
 #[derive(Deserialize)]
 struct Volume {
@@ -35,19 +36,21 @@ struct Volume {
 
 /// Reads the usage of every database. Snapshot sizes are always filled in;
 /// volume sizes only if Docker answered.
-pub fn read(paths: &AppPaths, sqlite_file: &std::path::Path) -> Usage {
+pub fn read(paths: &AppPaths, config: &AppConfig) -> Usage {
     let volumes = volume_sizes().unwrap_or_default();
-    EngineId::ALL
-        .into_iter()
-        .map(|id| {
-            let (count, bytes) = snapshots::usage(paths, id);
-            let data = if id == EngineId::Sqlite {
-                std::fs::metadata(sqlite_file).ok().map(|m| m.len())
+    config
+        .databases
+        .iter()
+        .map(|db| {
+            let (count, bytes) = snapshots::usage(paths, db);
+            let data = if db.engine == EngineId::Sqlite {
+                let file = crate::engines::sqlite::database_file(db, paths);
+                std::fs::metadata(file).ok().map(|m| m.len())
             } else {
-                engine_data(id, &volumes)
+                engine_data(db, &volumes)
             };
             (
-                id,
+                db.id.clone(),
                 EngineUsage {
                     data,
                     snapshots: count,
@@ -58,10 +61,9 @@ pub fn read(paths: &AppPaths, sqlite_file: &std::path::Path) -> Usage {
         .collect()
 }
 
-/// Sum of the volumes of `id`; `None` if none of them exists.
-fn engine_data(id: EngineId, volumes: &BTreeMap<String, u64>) -> Option<u64> {
-    let sizes: Vec<u64> = id
-        .engine()
+/// Sum of the volumes of `db`; `None` if none of them exists.
+fn engine_data(db: &Database, volumes: &BTreeMap<String, u64>) -> Option<u64> {
+    let sizes: Vec<u64> = db
         .volumes()
         .iter()
         .filter_map(|v| volumes.get(&format!("{PROJECT}_{v}")).copied())
@@ -103,10 +105,19 @@ mod tests {
             {"Name":"other","Size":"N/A"}]"#;
         let volumes = parse_volumes(json).unwrap();
         assert_eq!(volumes.len(), 3);
-        assert_eq!(engine_data(EngineId::Postgres, &volumes), Some(48_200_000));
-        assert_eq!(engine_data(EngineId::MySql, &volumes), None);
+        assert_eq!(
+            engine_data(&Database::first(EngineId::Postgres), &volumes),
+            Some(48_200_000)
+        );
+        assert_eq!(
+            engine_data(&Database::first(EngineId::MySql), &volumes),
+            None
+        );
         // The license volume is not data.
-        assert_eq!(engine_data(EngineId::InterBase, &volumes), Some(2_000_000));
+        assert_eq!(
+            engine_data(&Database::first(EngineId::InterBase), &volumes),
+            Some(2_000_000)
+        );
         assert!(parse_volumes("not json").is_none());
     }
 }

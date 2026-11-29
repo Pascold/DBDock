@@ -1,6 +1,6 @@
 use super::{defaults, ConnectionInfo, Engine, EngineId, Field, HOST};
 use crate::compose::{self, ComposeContext, Yaml};
-use crate::config::EngineSettings;
+use crate::config::{Database, EngineSettings};
 use crate::paths::AppPaths;
 
 pub struct Firebird;
@@ -77,13 +77,14 @@ impl Engine for Firebird {
         format!("firebirdsql/firebird:{}", s.version)
     }
 
-    fn services(&self, s: &EngineSettings, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {
+    fn services(&self, db: &Database, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {
+        let s = &db.settings;
         let file_name = format!("{}.fdb", s.database);
         // Seed and the user's scripts, see `compose::write_files`.
         let volumes = vec![
-            compose::volume("firebird-data", DATA_DIR),
+            compose::volume(&db.volumes()[0], DATA_DIR),
             compose::bind(
-                &ctx.paths.init_dir(EngineId::Firebird),
+                &ctx.paths.init_dir(&db.id),
                 "/docker-entrypoint-initdb.d",
                 true,
             ),
@@ -109,11 +110,11 @@ impl Engine for Firebird {
             .with("ports", compose::ports(s, 3050))
             .with("volumes", Yaml::Seq(volumes))
             .with("healthcheck", compose::healthcheck(&health, 3, 40, 5));
-        vec![("firebird".into(), service)]
+        vec![(db.id.clone(), service)]
     }
 
-    fn volumes(&self) -> &'static [&'static str] {
-        &["firebird-data"]
+    fn volume_suffixes(&self) -> &'static [&'static str] {
+        &["data"]
     }
 
     fn uses_initdb_dir(&self) -> bool {
@@ -121,27 +122,25 @@ impl Engine for Firebird {
     }
 
     // As the database owner, like the init scripts of the image.
-    fn run_scripts_args(&self, s: &EngineSettings) -> Option<Vec<String>> {
+    fn run_scripts_args(&self, db: &Database) -> Option<Vec<String>> {
+        let s = &db.settings;
         let run = format!(
             "/opt/firebird/bin/isql -b -q -user \"$FIREBIRD_USER\" \
              -password \"$FIREBIRD_PASSWORD\" -i \"$f\" {HOST}:{}",
             database_path(s)
         );
         Some(super::exec_args(
-            "firebird",
+            db.service(),
             super::scripts_loop(super::INIT_SCRIPTS, &run),
         ))
-    }
-
-    fn start_services(&self) -> &'static [&'static str] {
-        &["firebird"]
     }
 
     fn seed_sql(&self) -> Option<&'static str> {
         Some(include_str!("../../assets/seed/firebird.sql"))
     }
 
-    fn connection(&self, s: &EngineSettings, _paths: &AppPaths) -> ConnectionInfo {
+    fn connection(&self, db: &Database, _paths: &AppPaths) -> ConnectionInfo {
+        let s = &db.settings;
         let path = database_path(s);
         ConnectionInfo::server(s, path.clone(), &s.user, &s.password)
             .with("Firebird", format!("{HOST}/{}:{path}", s.port))
@@ -169,7 +168,7 @@ mod tests {
 
     #[test]
     fn connection_strings() {
-        let info = Firebird.connection(&Firebird.default_settings(), &AppPaths::new("/x"));
+        let info = Firebird.connection(&Database::first(Firebird.id()), &AppPaths::new("/x"));
         assert_eq!(info.database, "/var/lib/firebird/data/testdb.fdb");
         assert_eq!(
             info.strings[0].1,

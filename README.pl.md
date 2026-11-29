@@ -30,6 +30,10 @@ masz go zainstalowanego.
 
 - **Siedem silników**: PostgreSQL, MariaDB, MySQL, MS SQL Server, Firebird,
   InterBase i SQLite, każdy w osobnym kontenerze.
+- **Kilka baz jednego silnika**: **Dodaj bazę** tworzy kolejną, na przykład
+  PostgreSQL 13 obok PostgreSQL 17 albo osobny MySQL dla każdego projektu,
+  każda z własną nazwą, portem, danymi, skryptami i kopiami. **Usuń**
+  zabiera bazę, z danymi albo bez. (InterBase działa raz: ma jedną licencję.)
 - **Jedno kliknięcie**, żeby uruchomić, zatrzymać, zrestartować albo
   zresetować bazę, lub uruchomić od razu wszystkie włączone. Status na żywo
   (Gotowa, Uruchamianie, Zatrzymana, ...) z healthchecków kontenerów.
@@ -297,7 +301,6 @@ który sprawdza wygenerowane pliki przez `docker compose config`.
 ## Plany
 
 - Kolejne silniki: Oracle Database Free, IBM Db2, ClickHouse, MongoDB, Redis.
-- Kilka instancji lub wersji tego samego silnika jednocześnie.
 - Podpisane i notaryzowane wydania, paczka aplikacji dla macOS.
 
 Pomysły i pull requesty są mile widziane.

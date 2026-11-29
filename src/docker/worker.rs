@@ -13,7 +13,7 @@ use super::progress::{Parsed, PullTracker};
 use super::status::{parse_ps, ContainerState};
 use super::{check, compose_args, run, run_streaming, DockerCheck};
 use crate::compose::PROJECT;
-use crate::engines::EngineId;
+use crate::config::{Database, DbId};
 
 /// Identifies a running operation.
 pub type OpId = u64;
@@ -74,7 +74,7 @@ pub enum Event {
         result: Result<(), String>,
     },
     Logs {
-        engine: EngineId,
+        db: DbId,
         result: Result<String, String>,
     },
 }
@@ -157,8 +157,8 @@ impl Docker {
 
     /// Runs an operation on `engines` in the background. Output lines and
     /// the result arrive as events tagged with the returned id.
-    pub fn run_op(&mut self, kind: OpKind, compose_file: &Path, engines: &[EngineId]) -> OpId {
-        self.run_commands(op_commands(kind, compose_file, engines))
+    pub fn run_op(&mut self, kind: OpKind, compose_file: &Path, dbs: &[&Database]) -> OpId {
+        self.run_commands(op_commands(kind, compose_file, dbs))
     }
 
     /// Runs prepared Docker invocations one after another in the background.
@@ -178,12 +178,14 @@ impl Docker {
     }
 
     /// Fetches the last [`LOG_LINES`] log lines of an engine.
-    pub fn logs(&self, compose_file: &Path, engine: EngineId) {
+    pub fn logs(&self, compose_file: &Path, db: &Database) {
         let mut args = vec!["logs", "--no-color", "--tail"];
         let tail = LOG_LINES.to_string();
         args.push(&tail);
-        args.extend(engine.engine().start_services());
+        let services = db.services();
+        args.extend(services.iter().map(String::as_str));
         let args = compose_args(compose_file, &args);
+        let db = db.id.clone();
         let sender = self.sender();
         std::thread::spawn(move || {
             let result = match run(&args, LOGS_TIMEOUT) {
@@ -191,7 +193,7 @@ impl Docker {
                 Ok(out) => Err(out.error_text()),
                 Err(e) => Err(e.to_string()),
             };
-            sender.send(Event::Logs { engine, result });
+            sender.send(Event::Logs { db, result });
         });
     }
 
@@ -285,15 +287,13 @@ struct PullState {
     sent: Option<(u32, bool)>,
 }
 
-/// Docker invocations (argument lists) for an operation.
-pub fn op_commands(kind: OpKind, compose_file: &Path, engines: &[EngineId]) -> Vec<Vec<String>> {
-    let services: Vec<&str> = engines
-        .iter()
-        .flat_map(|id| id.engine().start_services().iter().copied())
-        .collect();
+/// Docker invocations (argument lists) for an operation on `dbs` (none: the
+/// whole project, for Stop all).
+pub fn op_commands(kind: OpKind, compose_file: &Path, dbs: &[&Database]) -> Vec<Vec<String>> {
+    let services: Vec<String> = dbs.iter().flat_map(|db| db.services()).collect();
     let compose = |verb: &[&str]| {
         let mut args = verb.to_vec();
-        args.extend(&services);
+        args.extend(services.iter().map(String::as_str));
         compose_args(compose_file, &args)
     };
     match kind {
@@ -306,9 +306,9 @@ pub fn op_commands(kind: OpKind, compose_file: &Path, engines: &[EngineId]) -> V
         OpKind::RunScripts | OpKind::SaveSnapshot | OpKind::RestoreSnapshot => Vec::new(),
         OpKind::Reset => {
             let mut commands = vec![compose(&["rm", "--stop", "--force", "--volumes"])];
-            let volumes: Vec<String> = engines
+            let volumes: Vec<String> = dbs
                 .iter()
-                .flat_map(|id| id.engine().volumes().iter())
+                .flat_map(|db| db.volumes())
                 .map(|v| format!("{PROJECT}_{v}"))
                 .collect();
             if !volumes.is_empty() {
@@ -324,12 +324,18 @@ pub fn op_commands(kind: OpKind, compose_file: &Path, engines: &[EngineId]) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engines::EngineId;
 
-    fn commands(kind: OpKind, engines: &[EngineId]) -> Vec<String> {
-        op_commands(kind, Path::new("f.yml"), engines)
+    fn commands(kind: OpKind, dbs: &[Database]) -> Vec<String> {
+        let dbs: Vec<&Database> = dbs.iter().collect();
+        op_commands(kind, Path::new("f.yml"), &dbs)
             .iter()
             .map(|args| super::super::display_command(args))
             .collect()
+    }
+
+    fn first(engine: EngineId) -> Database {
+        Database::first(engine)
     }
 
     const PREFIX: &str = "docker compose -p dbdock -f f.yml --profile interbase --ansi never";
@@ -337,7 +343,10 @@ mod tests {
     #[test]
     fn start_includes_helper_services() {
         assert_eq!(
-            commands(OpKind::Start, &[EngineId::Postgres, EngineId::MsSql]),
+            commands(
+                OpKind::Start,
+                &[first(EngineId::Postgres), first(EngineId::MsSql)]
+            ),
             vec![format!(
                 "{PREFIX} --progress json up -d postgres mssql mssql-init"
             )]
@@ -352,22 +361,34 @@ mod tests {
     #[test]
     fn reset_removes_data_volumes_only() {
         assert_eq!(
-            commands(OpKind::Reset, &[EngineId::InterBase]),
+            commands(OpKind::Reset, &[first(EngineId::InterBase)]),
             vec![
                 format!("{PREFIX} rm --stop --force --volumes interbase"),
                 "docker volume rm --force dbdock_interbase-data".to_owned(),
             ]
         );
         assert_eq!(
-            commands(OpKind::Reset, &[EngineId::Sqlite]),
+            commands(OpKind::Reset, &[first(EngineId::Sqlite)]),
             vec![format!("{PREFIX} rm --stop --force --volumes sqlite")]
+        );
+    }
+
+    #[test]
+    fn a_second_database_has_its_own_services_and_volumes() {
+        let second = Database::new(EngineId::MsSql, "mssql-2", "Shop");
+        assert_eq!(
+            commands(OpKind::Reset, &[second]),
+            vec![
+                format!("{PREFIX} rm --stop --force --volumes mssql-2 mssql-2-init"),
+                "docker volume rm --force dbdock_mssql-2-data".to_owned(),
+            ]
         );
     }
 
     #[test]
     fn recreate_forces_new_containers() {
         assert_eq!(
-            commands(OpKind::Recreate, &[EngineId::MySql]),
+            commands(OpKind::Recreate, &[first(EngineId::MySql)]),
             vec![format!(
                 "{PREFIX} --progress json up -d --force-recreate mysql"
             )]

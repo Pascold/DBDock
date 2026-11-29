@@ -1,8 +1,10 @@
 //! Snapshots of a database's data: "Save state" and "Restore state".
 //!
-//! A snapshot is a folder `snapshots/<engine>/<name>/` in the data directory
-//! with `snapshot.toml` and one `<volume>.tar.gz` per data volume (for
-//! SQLite `sqlite.tar.gz` with the database file). The archives are made and
+//! A snapshot is a folder `snapshots/<database>/<name>/` in the data
+//! directory with `snapshot.toml` and one `<engine>-<suffix>.tar.gz` per data
+//! volume (`postgres-data.tar.gz`; for SQLite `sqlite.tar.gz` with the
+//! database file). The archive names depend on the engine only, so a
+//! snapshot fits every database of its engine. The archives are made and
 //! unpacked by a throwaway Alpine container, so the same code works for every
 //! engine and on every system. Files are copied, not dumped as SQL, so a
 //! snapshot only fits the version that wrote it.
@@ -13,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::compose::PROJECT;
-use crate::config::EngineSettings;
+use crate::config::Database;
 use crate::docker::compose_args;
 use crate::engines::EngineId;
 use crate::paths::AppPaths;
@@ -52,12 +54,12 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    /// True if the snapshot can be restored with `settings`: data files only
-    /// fit the version that wrote them (any version reads a SQLite file).
-    pub fn fits(&self, id: EngineId, settings: &EngineSettings) -> bool {
-        id == EngineId::Sqlite
+    /// True if the snapshot can be restored into `db`: data files only fit
+    /// the version that wrote them (any version reads a SQLite file).
+    pub fn fits(&self, db: &Database) -> bool {
+        db.engine == EngineId::Sqlite
             || self.version_unknown()
-            || self.version.trim() == settings.version.trim()
+            || self.version.trim() == db.settings.version.trim()
     }
 
     /// The data came from a version DBDock could not tell (saved before the
@@ -81,32 +83,45 @@ pub enum ImportError {
     /// The snapshot is of an engine this DBDock does not know.
     #[error("unknown database `{0}`")]
     UnknownEngine(String),
+    /// The snapshot is of another engine than the database it goes to.
+    #[error("the snapshot is of {0}")]
+    OtherEngine(&'static str),
     /// An archive of the snapshot is missing.
     #[error("`{0}` is missing")]
     Missing(String),
 }
 
-/// Archive files a complete snapshot of `id` contains.
-pub fn archives(id: EngineId) -> Vec<String> {
-    if id == EngineId::Sqlite {
+/// Archive files a complete snapshot of `engine` contains, paired with the
+/// suffix of the volume each one holds.
+fn archive_volumes(engine: EngineId) -> Vec<(String, &'static str)> {
+    engine
+        .engine()
+        .volume_suffixes()
+        .iter()
+        .map(|suffix| (format!("{}-{suffix}.tar.gz", engine.key()), *suffix))
+        .collect()
+}
+
+/// Archive files a complete snapshot of `engine` contains.
+pub fn archives(engine: EngineId) -> Vec<String> {
+    if engine == EngineId::Sqlite {
         vec![SQLITE_ARCHIVE.to_owned()]
     } else {
-        id.engine()
-            .volumes()
-            .iter()
-            .map(|v| format!("{v}.tar.gz"))
+        archive_volumes(engine)
+            .into_iter()
+            .map(|(a, _)| a)
             .collect()
     }
 }
 
-/// True if DBDock can snapshot `id` (it has data to copy).
-pub fn supported(id: EngineId) -> bool {
-    !archives(id).is_empty()
+/// True if DBDock can snapshot databases of `engine` (they have data).
+pub fn supported(engine: EngineId) -> bool {
+    !archives(engine).is_empty()
 }
 
-/// Snapshots of `id`, newest first.
-pub fn list(paths: &AppPaths, id: EngineId) -> Vec<Snapshot> {
-    let Ok(entries) = std::fs::read_dir(paths.snapshots_dir(id)) else {
+/// Snapshots of `db`, newest first.
+pub fn list(paths: &AppPaths, db: &Database) -> Vec<Snapshot> {
+    let Ok(entries) = std::fs::read_dir(paths.snapshots_dir(&db.id)) else {
         return Vec::new();
     };
     let mut snapshots: Vec<Snapshot> = entries
@@ -114,19 +129,19 @@ pub fn list(paths: &AppPaths, id: EngineId) -> Vec<Snapshot> {
         .map(|entry| entry.path())
         // Folders of a running import.
         .filter(|dir| dir.extension().is_none_or(|e| e != "part"))
-        .filter_map(|dir| read(id, &dir))
+        .filter_map(|dir| read(db.engine, &dir))
         .collect();
     snapshots.sort_by(|a, b| b.created.cmp(&a.created).then(b.name.cmp(&a.name)));
     snapshots
 }
 
-fn read(id: EngineId, dir: &Path) -> Option<Snapshot> {
+fn read(engine: EngineId, dir: &Path) -> Option<Snapshot> {
     let text = std::fs::read_to_string(dir.join(META)).ok()?;
     let meta: Meta = toml::from_str(&text).ok()?;
-    if meta.engine != id.key() {
+    if meta.engine != engine.key() {
         return None;
     }
-    let complete = archives(id).iter().all(|a| dir.join(a).is_file());
+    let complete = archives(engine).iter().all(|a| dir.join(a).is_file());
     Some(Snapshot {
         name: dir.file_name()?.to_string_lossy().into_owned(),
         dir: dir.to_owned(),
@@ -152,9 +167,9 @@ fn dir_size(dir: &Path) -> u64 {
         .unwrap_or_default()
 }
 
-/// Number and total size of the snapshots of `id`.
-pub fn usage(paths: &AppPaths, id: EngineId) -> (usize, u64) {
-    let list = list(paths, id);
+/// Number and total size of the snapshots of `db`.
+pub fn usage(paths: &AppPaths, db: &Database) -> (usize, u64) {
+    let list = list(paths, db);
     (list.len(), list.iter().map(|s| s.size).sum())
 }
 
@@ -187,18 +202,18 @@ fn now() -> u64 {
 /// `version` is the version the data belongs to (empty if unknown).
 pub fn prepare(
     paths: &AppPaths,
-    id: EngineId,
+    db: &Database,
     version: &str,
     before_reset: bool,
 ) -> std::io::Result<Snapshot> {
     let created = now();
-    let parent = paths.snapshots_dir(id);
+    let parent = paths.snapshots_dir(&db.id);
     std::fs::create_dir_all(&parent)?;
     let name = free_name(&parent, created);
     let dir = parent.join(&name);
     std::fs::create_dir(&dir)?;
     let meta = Meta {
-        engine: id.key().to_owned(),
+        engine: db.engine.key().to_owned(),
         version: version.to_owned(),
         created,
         before_reset,
@@ -222,12 +237,12 @@ pub fn delete(snapshot: &Snapshot) -> std::io::Result<()> {
 }
 
 /// File name suggested for an exported snapshot.
-pub fn export_file_name(id: EngineId, snapshot: &Snapshot) -> String {
-    format!("dbdock-{}-{}.zip", id.key(), snapshot.name)
+pub fn export_file_name(db: &Database, snapshot: &Snapshot) -> String {
+    format!("dbdock-{}-{}.zip", db.id, snapshot.name)
 }
 
-/// Writes `snapshot` into one zip file at `target`. The archives inside are
-/// already compressed, so they are stored as they are.
+/// Writes `snapshot` of an `id` database into one zip file at `target`. The
+/// archives inside are already compressed, so they are stored as they are.
 pub fn export(snapshot: &Snapshot, id: EngineId, target: &Path) -> Result<(), ImportError> {
     use zip::write::SimpleFileOptions;
 
@@ -253,10 +268,11 @@ pub fn export(snapshot: &Snapshot, id: EngineId, target: &Path) -> Result<(), Im
     result
 }
 
-/// Adds a snapshot exported by [`export`] to the snapshots of its engine and
-/// returns the engine and the new snapshot's name. Only the known files are
-/// read from the zip, so it cannot write anywhere else.
-pub fn import(paths: &AppPaths, file: &Path) -> Result<(EngineId, String), ImportError> {
+/// Adds a snapshot exported by [`export`] to the snapshots of `db` and
+/// returns the new snapshot's name. The snapshot must be of the same engine.
+/// Only the known files are read from the zip, so it cannot write anywhere
+/// else.
+pub fn import(paths: &AppPaths, file: &Path, db: &Database) -> Result<String, ImportError> {
     let mut zip = zip::ZipArchive::new(std::fs::File::open(file)?)?;
     let meta: Meta = {
         let mut entry = zip.by_name(META).map_err(|_| ImportError::NotASnapshot)?;
@@ -267,12 +283,15 @@ pub fn import(paths: &AppPaths, file: &Path) -> Result<(EngineId, String), Impor
     };
     let id = EngineId::from_key(&meta.engine)
         .ok_or_else(|| ImportError::UnknownEngine(meta.engine.clone()))?;
+    if id != db.engine {
+        return Err(ImportError::OtherEngine(id.display_name()));
+    }
     for name in archives(id) {
         if zip.index_for_name(&name).is_none() {
             return Err(ImportError::Missing(name));
         }
     }
-    let parent = paths.snapshots_dir(id);
+    let parent = paths.snapshots_dir(&db.id);
     std::fs::create_dir_all(&parent)?;
     let name = free_name(&parent, meta.created);
     // Unpacked under a temporary name: `list` never shows a half import.
@@ -290,7 +309,7 @@ pub fn import(paths: &AppPaths, file: &Path) -> Result<(EngineId, String), Impor
     if result.is_err() {
         let _ = std::fs::remove_dir_all(&part);
     }
-    result.map(|()| (id, name))
+    result.map(|()| name)
 }
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -336,81 +355,87 @@ pub fn parse_size(text: &str) -> Option<u64> {
     Some((number * factor).round() as u64)
 }
 
-/// Docker invocations that save the data of `id` into `snapshot`. A running
+/// Volumes of `db` with the archive each one is saved to.
+fn volumes_and_archives(db: &Database) -> Vec<(String, String)> {
+    archive_volumes(db.engine)
+        .into_iter()
+        .map(|(archive, suffix)| (format!("{}-{suffix}", db.id), archive))
+        .collect()
+}
+
+/// Docker invocations that save the data of `db` into `snapshot`. A running
 /// server is stopped for a consistent copy and, with `start_again`, started
 /// again afterwards (not before a reset, which removes it anyway).
 pub fn save_commands(
     paths: &AppPaths,
-    id: EngineId,
-    settings: &EngineSettings,
+    db: &Database,
     snapshot: &Snapshot,
     was_up: bool,
     start_again: bool,
     owner: Option<(u32, u32)>,
 ) -> Vec<Vec<String>> {
     // SQLite has no server to stop.
-    let was_up = was_up && id != EngineId::Sqlite;
+    let was_up = was_up && db.engine != EngineId::Sqlite;
     let compose_file = paths.compose_file();
-    let services = id.engine().start_services();
+    let services = db.services();
     let chown = owner
         .map(|(uid, gid)| format!(" && chown -R {uid}:{gid} /backup"))
         .unwrap_or_default();
     let backup = bind(&snapshot.dir, "/backup", false);
     let mut commands = Vec::new();
     if was_up {
-        commands.push(compose(&compose_file, "stop", services));
+        commands.push(compose(&compose_file, "stop", &services));
     }
-    if id == EngineId::Sqlite {
+    if db.engine == EngineId::Sqlite {
         // Written under a temporary name, so a broken copy never looks
         // complete.
         commands.push(helper(
-            &[bind(&paths.sqlite_dir(), "/data", true), backup],
-            &[("DB", &settings.database)],
+            &[bind(&paths.sqlite_dir(&db.id), "/data", true), backup],
+            &[("DB", &db.settings.database)],
             &format!(
                 "tar czf /backup/{SQLITE_ARCHIVE}.part -C /data \"$DB\" \
                  && mv /backup/{SQLITE_ARCHIVE}.part /backup/{SQLITE_ARCHIVE}{chown}"
             ),
         ));
     } else {
-        for volume in id.engine().volumes() {
+        for (volume, archive) in volumes_and_archives(db) {
             commands.push(helper(
-                &[volume_mount(volume, true), backup.clone()],
+                &[volume_mount(&volume, true), backup.clone()],
                 &[],
                 &format!(
-                    "tar czf /backup/{volume}.tar.gz.part -C /volume . \
-                     && mv /backup/{volume}.tar.gz.part /backup/{volume}.tar.gz{chown}"
+                    "tar czf /backup/{archive}.part -C /volume . \
+                     && mv /backup/{archive}.part /backup/{archive}{chown}"
                 ),
             ));
         }
     }
     if was_up && start_again {
-        commands.push(compose(&compose_file, "up", services));
+        commands.push(compose(&compose_file, "up", &services));
     }
     commands
 }
 
-/// Docker invocations that replace the data of `id` with `snapshot`. The
-/// engine runs again afterwards if it ran before.
+/// Docker invocations that replace the data of `db` with `snapshot`. The
+/// server runs again afterwards if it ran before.
 pub fn restore_commands(
     paths: &AppPaths,
-    id: EngineId,
-    settings: &EngineSettings,
+    db: &Database,
     snapshot: &Snapshot,
     was_up: bool,
     owner: Option<(u32, u32)>,
 ) -> Vec<Vec<String>> {
     let compose_file = paths.compose_file();
-    let services = id.engine().start_services();
+    let services = db.services();
     let backup = bind(&snapshot.dir, "/backup", true);
     let mut commands = Vec::new();
-    if id == EngineId::Sqlite {
+    if db.engine == EngineId::Sqlite {
         let chown = owner
             .map(|(uid, gid)| format!(" && chown {uid}:{gid} \"/data/$DB\""))
             .unwrap_or_default();
         // The archive may hold the file under an older name.
         commands.push(helper(
-            &[bind(&paths.sqlite_dir(), "/data", false), backup],
-            &[("DB", &settings.database)],
+            &[bind(&paths.sqlite_dir(&db.id), "/data", false), backup],
+            &[("DB", &db.settings.database)],
             &format!(
                 "mkdir /r && tar xzf /backup/{SQLITE_ARCHIVE} -C /r \
                  && rm -f \"/data/$DB\" && mv /r/* \"/data/$DB\"{chown}"
@@ -418,26 +443,26 @@ pub fn restore_commands(
         ));
         return commands;
     }
-    commands.push(compose(&compose_file, "stop", services));
+    commands.push(compose(&compose_file, "stop", &services));
     // Creates the containers and labelled volumes after a reset.
-    commands.push(compose(&compose_file, "create", services));
-    for volume in id.engine().volumes() {
+    commands.push(compose(&compose_file, "create", &services));
+    for (volume, archive) in volumes_and_archives(db) {
         commands.push(helper(
-            &[volume_mount(volume, false), backup.clone()],
+            &[volume_mount(&volume, false), backup.clone()],
             &[],
             &format!(
                 "find /volume -mindepth 1 -delete \
-                 && tar xzf /backup/{volume}.tar.gz -C /volume"
+                 && tar xzf /backup/{archive} -C /volume"
             ),
         ));
     }
     if was_up {
-        commands.push(compose(&compose_file, "up", services));
+        commands.push(compose(&compose_file, "up", &services));
     }
     commands
 }
 
-fn compose(compose_file: &Path, verb: &str, services: &[&str]) -> Vec<String> {
+fn compose(compose_file: &Path, verb: &str, services: &[String]) -> Vec<String> {
     // `up` and `create` may pull the image: report its progress.
     let mut args = if matches!(verb, "up" | "create") {
         vec![crate::docker::worker::PROGRESS, "json", verb]
@@ -447,7 +472,7 @@ fn compose(compose_file: &Path, verb: &str, services: &[&str]) -> Vec<String> {
     if verb == "up" {
         args.push("-d");
     }
-    args.extend(services);
+    args.extend(services.iter().map(String::as_str));
     compose_args(compose_file, &args)
 }
 
@@ -525,6 +550,18 @@ mod tests {
     use super::*;
     use crate::docker::display_command;
 
+    fn snapshot(dir: &str, version: &str) -> Snapshot {
+        Snapshot {
+            name: "s".into(),
+            dir: PathBuf::from(dir),
+            version: version.into(),
+            created: 0,
+            complete: true,
+            before_reset: false,
+            size: 0,
+        }
+    }
+
     #[test]
     fn timestamps() {
         assert_eq!(file_stamp(0), "1970-01-01_00-00-00");
@@ -539,86 +576,84 @@ mod tests {
     fn prepare_list_and_delete() {
         let dir = tempfile::tempdir().unwrap();
         let paths = AppPaths::new(dir.path());
-        let id = EngineId::Postgres;
-        let settings = id.engine().default_settings();
-        let first = prepare(&paths, id, &settings.version, false).unwrap();
-        let second = prepare(&paths, id, &settings.version, false).unwrap();
+        let db = Database::first(EngineId::Postgres);
+        let first = prepare(&paths, &db, &db.settings.version, false).unwrap();
+        let second = prepare(&paths, &db, &db.settings.version, false).unwrap();
         assert_ne!(first.name, second.name);
         assert!(!first.complete);
+        assert_eq!(first.dir.parent().unwrap(), paths.snapshots_dir("postgres"));
 
         std::fs::write(first.dir.join("postgres-data.tar.gz"), "x").unwrap();
-        let listed = list(&paths, id);
+        let listed = list(&paths, &db);
         assert_eq!(listed.len(), 2);
         let first_listed = listed.iter().find(|s| s.name == first.name).unwrap();
         assert!(first_listed.complete);
-        assert!(first_listed.fits(id, &settings));
-        let mut other = settings.clone();
-        other.version = "16".into();
-        assert!(!first_listed.fits(id, &other));
+        assert!(first_listed.fits(&db));
+        let mut other = db.clone();
+        other.settings.version = "16".into();
+        assert!(!first_listed.fits(&other));
 
-        // Other engines and stray folders are ignored.
-        assert!(list(&paths, EngineId::MySql).is_empty());
-        std::fs::create_dir(paths.snapshots_dir(id).join("junk")).unwrap();
-        assert_eq!(list(&paths, id).len(), 2);
+        // Other databases and stray folders are ignored.
+        assert!(list(&paths, &Database::first(EngineId::MySql)).is_empty());
+        assert!(list(
+            &paths,
+            &Database::new(EngineId::Postgres, "postgres-2", "x")
+        )
+        .is_empty());
+        std::fs::create_dir(paths.snapshots_dir(&db.id).join("junk")).unwrap();
+        assert_eq!(list(&paths, &db).len(), 2);
 
         delete(first_listed).unwrap();
-        assert_eq!(list(&paths, id).len(), 1);
+        assert_eq!(list(&paths, &db).len(), 1);
     }
 
     #[test]
     fn save_stops_copies_and_starts_again() {
         let paths = AppPaths::new("/home/tester/.config/dbdock");
-        let id = EngineId::MsSql;
-        let settings = id.engine().default_settings();
-        let snapshot = Snapshot {
-            name: "s".into(),
-            dir: paths.snapshots_dir(id).join("s"),
-            version: settings.version.clone(),
-            created: 0,
-            complete: false,
-            before_reset: false,
-            size: 0,
-        };
-        let commands: Vec<String> = save_commands(
-            &paths,
-            id,
-            &settings,
-            &snapshot,
-            true,
-            true,
-            Some((1000, 1000)),
-        )
-        .iter()
-        .map(|c| display_command(c))
-        .collect();
+        let db = Database::first(EngineId::MsSql);
+        let snapshot = snapshot("/x/snapshots/mssql/s", &db.settings.version);
+        let commands: Vec<String> =
+            save_commands(&paths, &db, &snapshot, true, true, Some((1000, 1000)))
+                .iter()
+                .map(|c| display_command(c))
+                .collect();
         assert_eq!(commands.len(), 3);
         assert!(commands[0].ends_with(" stop mssql mssql-init"));
         assert!(commands[1].starts_with(
             "docker run --rm --mount type=volume,source=dbdock_mssql-data,target=/volume,readonly"
         ));
         assert!(commands[1].contains("s,target=/backup"));
+        assert!(commands[1].contains("/backup/mssql-data.tar.gz"));
         assert!(commands[1].contains("chown -R 1000:1000 /backup"));
         assert!(commands[2].ends_with(" up -d mssql mssql-init"));
 
-        let stopped = save_commands(&paths, id, &settings, &snapshot, false, true, None);
+        let stopped = save_commands(&paths, &db, &snapshot, false, true, None);
         assert_eq!(stopped.len(), 1);
+        let before_reset = save_commands(&paths, &db, &snapshot, true, false, None);
+        assert_eq!(before_reset.len(), 2, "not started again");
+    }
+
+    #[test]
+    fn a_second_database_uses_its_volume_and_the_engine_archive() {
+        let paths = AppPaths::new("/x");
+        let db = Database::new(EngineId::Postgres, "postgres-2", "Shop");
+        let snapshot = snapshot("/x/snapshots/postgres-2/s", &db.settings.version);
+        let save: Vec<String> = save_commands(&paths, &db, &snapshot, true, true, None)
+            .iter()
+            .map(|c| display_command(c))
+            .collect();
+        assert!(save[0].ends_with(" stop postgres-2"));
+        assert!(save[1].contains("source=dbdock_postgres-2-data"));
+        // Same archive name as the first database: snapshots move freely.
+        assert!(save[1].contains("/backup/postgres-data.tar.gz"));
     }
 
     #[test]
     fn restore_recreates_volumes_and_keeps_a_stopped_engine_stopped() {
         let paths = AppPaths::new("/x");
-        let id = EngineId::Postgres;
-        let settings = id.engine().default_settings();
-        let snapshot = Snapshot {
-            name: "s".into(),
-            dir: PathBuf::from("/x/snapshots/postgres/s"),
-            version: settings.version.clone(),
-            created: 0,
-            complete: true,
-            before_reset: false,
-            size: 0,
-        };
-        let commands: Vec<String> = restore_commands(&paths, id, &settings, &snapshot, false, None)
+        let db = Database::first(EngineId::Postgres);
+        let snapshot = snapshot("/x/snapshots/postgres/s", &db.settings.version);
+        let commands: Vec<String> = restore_commands(&paths, &db, &snapshot, false, None)
             .iter()
             .map(|c| display_command(c))
             .collect();
@@ -632,23 +667,14 @@ mod tests {
     #[test]
     fn sqlite_copies_the_file() {
         let paths = AppPaths::new("/x");
-        let id = EngineId::Sqlite;
-        let settings = id.engine().default_settings();
-        assert_eq!(archives(id), ["sqlite.tar.gz"]);
-        let snapshot = Snapshot {
-            name: "s".into(),
-            dir: PathBuf::from("/x/snapshots/sqlite/s"),
-            version: "old".into(),
-            created: 0,
-            complete: true,
-            before_reset: false,
-            size: 0,
-        };
+        let db = Database::first(EngineId::Sqlite);
+        assert_eq!(archives(db.engine), ["sqlite.tar.gz"]);
+        let snapshot = snapshot("/x/snapshots/sqlite/s", "old");
         // Any version reads a SQLite file.
-        assert!(snapshot.fits(id, &settings));
-        let save = save_commands(&paths, id, &settings, &snapshot, true, true, None);
+        assert!(snapshot.fits(&db));
+        let save = save_commands(&paths, &db, &snapshot, true, true, None);
         assert_eq!(save.len(), 1, "SQLite has no server to stop");
-        let restore = restore_commands(&paths, id, &settings, &snapshot, true, None);
+        let restore = restore_commands(&paths, &db, &snapshot, true, None);
         assert_eq!(restore.len(), 1);
         assert!(restore[0].contains(&"DB=test.db".to_owned()));
     }
@@ -657,52 +683,57 @@ mod tests {
     fn export_and_import_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let paths = AppPaths::new(dir.path().join("data"));
-        let id = EngineId::InterBase;
-        let mut snapshot = prepare(&paths, id, "2020", true).unwrap();
-        for archive in archives(id) {
+        let db = Database::first(EngineId::InterBase);
+        let mut snapshot = prepare(&paths, &db, "2020", true).unwrap();
+        for archive in archives(db.engine) {
             std::fs::write(snapshot.dir.join(&archive), format!("data of {archive}")).unwrap();
         }
         snapshot.complete = true;
-        let file = dir.path().join(export_file_name(id, &snapshot));
-        export(&snapshot, id, &file).unwrap();
+        let file = dir.path().join(export_file_name(&db, &snapshot));
+        export(&snapshot, db.engine, &file).unwrap();
         assert!(file.is_file());
         assert!(!with_suffix(&file, ".part").exists());
 
-        // Import into another data directory: a new folder of the same engine.
+        // Import into another data directory: a new folder of the database.
         let other = AppPaths::new(dir.path().join("other"));
-        let (engine, name) = import(&other, &file).unwrap();
-        assert_eq!(engine, id);
-        let imported = list(&other, id);
+        let name = import(&other, &file, &db).unwrap();
+        let imported = list(&other, &db);
         assert_eq!(imported.len(), 1);
         assert_eq!(imported[0].name, name);
         assert!(imported[0].complete);
         assert!(imported[0].before_reset);
         assert_eq!(imported[0].version, "2020");
-        for archive in archives(id) {
+        for archive in archives(db.engine) {
             assert_eq!(
                 std::fs::read_to_string(imported[0].dir.join(&archive)).unwrap(),
                 format!("data of {archive}")
             );
         }
         // A second import gets its own name.
-        let (_, second) = import(&other, &file).unwrap();
+        let second = import(&other, &file, &db).unwrap();
         assert_ne!(second, name);
-        assert_eq!(list(&other, id).len(), 2);
+        assert_eq!(list(&other, &db).len(), 2);
+        // Another engine refuses it.
+        assert!(matches!(
+            import(&other, &file, &Database::first(EngineId::Firebird)),
+            Err(ImportError::OtherEngine("InterBase"))
+        ));
     }
 
     #[test]
     fn import_rejects_other_files() {
         let dir = tempfile::tempdir().unwrap();
         let paths = AppPaths::new(dir.path());
+        let db = Database::first(EngineId::Postgres);
         let not_zip = dir.path().join("x.zip");
         std::fs::write(&not_zip, "hello").unwrap();
-        assert!(import(&paths, &not_zip).is_err());
+        assert!(import(&paths, &not_zip, &db).is_err());
 
-        let snapshot = prepare(&paths, EngineId::Postgres, "17", false).unwrap();
+        let snapshot = prepare(&paths, &db, "17", false).unwrap();
         // The archive was never written.
         let file = dir.path().join("broken.zip");
         assert!(matches!(
-            export(&snapshot, EngineId::Postgres, &file),
+            export(&snapshot, db.engine, &file),
             Err(ImportError::Missing(_))
         ));
         assert!(!file.exists());
@@ -710,20 +741,11 @@ mod tests {
 
     #[test]
     fn unknown_version_fits_any() {
-        let id = EngineId::Postgres;
-        let mut settings = id.engine().default_settings();
-        let snapshot = Snapshot {
-            name: "s".into(),
-            dir: PathBuf::from("/x"),
-            version: String::new(),
-            created: 0,
-            complete: true,
-            before_reset: true,
-            size: 0,
-        };
+        let mut db = Database::first(EngineId::Postgres);
+        let snapshot = snapshot("/x", "");
         assert!(snapshot.version_unknown());
-        settings.version = "13".into();
-        assert!(snapshot.fits(id, &settings));
+        db.settings.version = "13".into();
+        assert!(snapshot.fits(&db));
     }
 
     #[test]

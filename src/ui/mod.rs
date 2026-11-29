@@ -1,6 +1,7 @@
 //! Views, cards, windows and styling.
 
 pub mod cards;
+pub mod databases;
 pub mod docker_missing;
 pub mod images;
 pub mod interbase;
@@ -12,7 +13,7 @@ pub mod windows;
 
 use egui::RichText;
 
-use crate::app::{engine_names, kind_text, Action, DbDockApp};
+use crate::app::{kind_text, Action, DbDockApp};
 use crate::config::{Language, Theme};
 use crate::docker::DockerCheck;
 use crate::i18n::{self, t, tf};
@@ -41,6 +42,13 @@ impl DbDockApp {
                     .clicked()
                 {
                     actions.push(Action::StopAll);
+                }
+                if ui
+                    .add_enabled(ready, egui::Button::new(t("top.add_database")))
+                    .on_hover_text(t("top.add_database_hint"))
+                    .clicked()
+                {
+                    actions.push(Action::OpenAddDatabase);
                 }
                 ui.separator();
                 if ui
@@ -90,7 +98,7 @@ impl DbDockApp {
             self.output_window = None;
             return;
         };
-        let title = format!("{} {}", kind_text(op.kind), engine_names(&op.engines));
+        let title = format!("{} {}", kind_text(op.kind), self.db_names(&op.engines));
         let mut open = true;
         egui::Window::new(t("output.title"))
             .id(egui::Id::unique("op-output"))

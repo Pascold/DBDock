@@ -4,6 +4,7 @@ use egui::{Color32, CornerRadius, RichText, Stroke, Vec2};
 
 use super::theme::{engine_color, engine_monogram, status_color, WARNING_COLOR};
 use crate::app::{Action, DbDockApp};
+use crate::config::Database;
 use crate::docker::diagnose::Diagnosis;
 use crate::docker::status::{engine_diagnosis, EngineStatus};
 use crate::docker::worker::OpKind;
@@ -48,11 +49,21 @@ impl DbDockApp {
                     let card_width = ((available - CARD_SPACING * (columns - 1) as f32)
                         / columns as f32)
                         .floor();
-                    for row in EngineId::ALL.chunks(columns) {
+                    if self.config.databases.is_empty() {
+                        ui.add_space(24.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(RichText::new(t("card.no_databases")).weak());
+                            ui.add_space(6.0);
+                            if ui.button(t("top.add_database")).clicked() {
+                                actions.push(Action::OpenAddDatabase);
+                            }
+                        });
+                    }
+                    for row in self.config.databases.chunks(columns) {
                         ui.horizontal_top(|ui| {
                             ui.spacing_mut().item_spacing.x = CARD_SPACING;
-                            for &id in row {
-                                self.card(ui, id, card_width, actions);
+                            for db in row {
+                                self.card(ui, db, card_width, actions);
                             }
                         });
                         ui.add_space(CARD_SPACING);
@@ -61,11 +72,13 @@ impl DbDockApp {
         });
     }
 
-    fn card(&self, ui: &mut egui::Ui, id: EngineId, width: f32, actions: &mut Vec<Action>) {
+    fn card(&self, ui: &mut egui::Ui, db: &Database, width: f32, actions: &mut Vec<Action>) {
+        let id = db.engine;
+        let key = &db.id;
         let engine = id.engine();
-        let settings = self.config.engine(id);
-        let status = self.status(id);
-        let running_op = self.running_op(id);
+        let settings = &db.settings;
+        let status = self.status(key);
+        let running_op = self.running_op(key);
         let busy = running_op.is_some();
         let dark = ui.visuals().dark_mode;
         let accent = engine_color(id);
@@ -86,8 +99,13 @@ impl DbDockApp {
                 ui.horizontal(|ui| {
                     badge(ui, id);
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(id.display_name()).strong().size(16.0));
-                        let mut details = settings.version.clone();
+                        ui.label(RichText::new(&db.name).strong().size(16.0));
+                        // The engine is named here unless the name says it.
+                        let mut details = if db.name == id.display_name() {
+                            settings.version.clone()
+                        } else {
+                            format!("{} {}", id.display_name(), settings.version)
+                        };
                         if engine.uses(Field::Port) {
                             details.push_str(&format!(
                                 "  ·  {}",
@@ -105,7 +123,7 @@ impl DbDockApp {
                             .add_enabled(!busy, egui::Checkbox::without_text(&mut enabled))
                             .on_hover_text(t("card.enabled"));
                         if toggle.changed() {
-                            actions.push(Action::SetEnabled(id, enabled));
+                            actions.push(Action::SetEnabled(key.clone(), enabled));
                         }
                     });
                 });
@@ -135,7 +153,7 @@ impl DbDockApp {
                         super::dot(ui, color);
                         ui.label(RichText::new(status_text(status)).color(color).strong());
                     }
-                    if let Some(text) = self.usage_text(id) {
+                    if let Some(text) = self.usage_text(key) {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(RichText::new(text).small().weak())
                                 .on_hover_text(t("card.usage_hint"));
@@ -168,8 +186,8 @@ impl DbDockApp {
                     }
                 }
                 if running_op.is_none() {
-                    if let Some(diagnosis) = engine_diagnosis(id, &self.containers) {
-                        diagnosis_ui(ui, id, diagnosis, busy, actions);
+                    if let Some(diagnosis) = engine_diagnosis(db, &self.containers) {
+                        diagnosis_ui(ui, key, diagnosis, busy, actions);
                     }
                 }
                 ui.add_space(6.0);
@@ -197,10 +215,10 @@ impl DbDockApp {
                             .add_enabled(can_create, egui::Button::new(t("card.create_file")))
                             .clicked()
                         {
-                            actions.push(Action::Op(OpKind::Start, vec![id]));
+                            actions.push(Action::Op(OpKind::Start, vec![key.clone()]));
                         }
                         if ui.button(t("common.open_folder")).clicked() {
-                            actions.push(Action::OpenFolder(self.paths.sqlite_dir()));
+                            actions.push(Action::OpenFolder(self.paths.sqlite_dir(key)));
                         }
                         return;
                     }
@@ -208,13 +226,13 @@ impl DbDockApp {
                         .add_enabled(can_act && !up, egui::Button::new(t("card.start")))
                         .clicked()
                     {
-                        actions.push(Action::Op(OpKind::Start, vec![id]));
+                        actions.push(Action::Op(OpKind::Start, vec![key.clone()]));
                     }
                     if ui
                         .add_enabled(can_act && up, egui::Button::new(t("card.stop")))
                         .clicked()
                     {
-                        actions.push(Action::Op(OpKind::Stop, vec![id]));
+                        actions.push(Action::Op(OpKind::Stop, vec![key.clone()]));
                     }
                     if ui
                         .add_enabled(
@@ -223,7 +241,7 @@ impl DbDockApp {
                         )
                         .clicked()
                     {
-                        actions.push(Action::Op(OpKind::Restart, vec![id]));
+                        actions.push(Action::Op(OpKind::Restart, vec![key.clone()]));
                     }
                 });
                 if engine.amd64_only() && cfg!(target_arch = "aarch64") {
@@ -234,44 +252,44 @@ impl DbDockApp {
                         .add_enabled(!busy, egui::Button::new(t("card.settings")))
                         .clicked()
                     {
-                        actions.push(Action::OpenSettings(id));
+                        actions.push(Action::OpenSettings(key.clone()));
                     }
                     if ui.button(t("card.connection")).clicked() {
-                        actions.push(Action::OpenConnection(id));
+                        actions.push(Action::OpenConnection(key.clone()));
                     }
                     if ui
                         .button(t("common.copy"))
                         .on_hover_text(t("card.copy_hint"))
                         .clicked()
                     {
-                        actions.push(Action::CopyConnection(id));
+                        actions.push(Action::CopyConnection(key.clone()));
                     }
                     if ui
                         .add_enabled(status.is_created(), egui::Button::new(t("card.logs")))
                         .clicked()
                     {
-                        actions.push(Action::OpenLogs(id));
+                        actions.push(Action::OpenLogs(key.clone()));
                     }
                     if engine.custom_scripts() {
                         ui.menu_button(t("card.scripts"), |ui| {
                             // The folder is read only while the menu is open.
-                            let count = crate::compose::user_scripts(&self.paths, id).len();
+                            let count = crate::compose::user_scripts(&self.paths, key).len();
                             ui.label(
                                 RichText::new(tf("card.scripts_hint", &[("count", &count)])).weak(),
                             );
                             ui.separator();
                             if ui.button(t("card.scripts_open")).clicked() {
-                                actions.push(Action::OpenFolder(self.paths.scripts_dir(id)));
+                                actions.push(Action::OpenFolder(self.paths.scripts_dir(key)));
                                 ui.close();
                             }
                             let can_run =
-                                !busy && count > 0 && engine.run_scripts_args(settings).is_some();
+                                !busy && count > 0 && engine.run_scripts_args(db).is_some();
                             if ui
                                 .add_enabled(can_run, egui::Button::new(t("card.scripts_run")))
                                 .on_hover_text(t("card.scripts_run_hint"))
                                 .clicked()
                             {
-                                actions.push(Action::RunScripts(id));
+                                actions.push(Action::RunScripts(key.clone()));
                                 ui.close();
                             }
                         });
@@ -282,7 +300,7 @@ impl DbDockApp {
                             .on_hover_text(t("card.snapshots_hint"))
                             .clicked()
                     {
-                        actions.push(Action::OpenSnapshots(id));
+                        actions.push(Action::OpenSnapshots(key.clone()));
                     }
                     if ui
                         .add_enabled(
@@ -292,7 +310,14 @@ impl DbDockApp {
                         .on_hover_text(t("card.reset_hint"))
                         .clicked()
                     {
-                        actions.push(Action::ConfirmReset(id));
+                        actions.push(Action::ConfirmReset(key.clone()));
+                    }
+                    if ui
+                        .add_enabled(!busy, egui::Button::new(t("card.remove")))
+                        .on_hover_text(t("card.remove_hint"))
+                        .clicked()
+                    {
+                        actions.push(Action::ConfirmRemove(key.clone()));
                     }
                 });
             })
@@ -304,7 +329,7 @@ impl DbDockApp {
 /// hover) and, for data of another version, a way out through a reset.
 fn diagnosis_ui(
     ui: &mut egui::Ui,
-    id: EngineId,
+    id: &str,
     diagnosis: &Diagnosis,
     busy: bool,
     actions: &mut Vec<Action>,
@@ -325,7 +350,7 @@ fn diagnosis_ui(
                 .on_hover_text(t("card.reset_hint"))
                 .clicked()
             {
-                actions.push(Action::ConfirmReset(id));
+                actions.push(Action::ConfirmReset(id.to_owned()));
             }
         });
     }
@@ -360,9 +385,9 @@ fn emulation_warning() -> &'static str {
 
 impl DbDockApp {
     /// "48 MB · 2 snapshots, 110 MB" for the status line of a card.
-    fn usage_text(&self, id: EngineId) -> Option<String> {
+    fn usage_text(&self, id: &str) -> Option<String> {
         use crate::snapshots::format_size;
-        let usage = self.usage.get(&id)?;
+        let usage = self.usage.get(id)?;
         let mut parts = Vec::new();
         if let Some(data) = usage.data {
             parts.push(tf("card.usage_data", &[("size", &format_size(data))]));

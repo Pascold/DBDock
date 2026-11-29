@@ -2,7 +2,7 @@
 
 use std::net::{Ipv4Addr, TcpListener};
 
-use super::{AppConfig, EngineSettings};
+use super::{AppConfig, Database, EngineSettings};
 use crate::engines::{EngineId, Field};
 
 /// Characters that may not appear in passwords. They would have to be
@@ -17,13 +17,13 @@ pub enum Severity {
     Warning,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Problem {
     Empty,
     /// Port 0 or no port.
     InvalidPort,
-    /// Another enabled engine uses the same host port.
-    PortConflict(EngineId),
+    /// Another enabled database uses the same host port (its name).
+    PortConflict(String),
     /// Some other program listens on the port.
     PortInUse,
     /// SQL Server rejects the SA password (min. 8 characters, 3 of 4
@@ -41,7 +41,7 @@ pub enum Problem {
     ReservedUser,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Issue {
     pub field: Field,
     pub problem: Problem,
@@ -56,15 +56,16 @@ impl Issue {
     }
 }
 
-/// Validates `settings` (possibly an unsaved draft) of engine `id` against
+/// Validates `settings` (possibly an unsaved draft) of database `db` against
 /// the rest of `config`. `port_free` reports whether a host port is free; the
 /// caller decides when to probe (e.g. not while the engine itself runs).
 pub fn validate_engine(
     config: &AppConfig,
-    id: EngineId,
+    db: &Database,
     settings: &EngineSettings,
     port_free: impl Fn(u16) -> bool,
 ) -> Vec<Issue> {
+    let id = db.engine;
     let engine = id.engine();
     let mut issues = Vec::new();
     let mut push = |field, problem| issues.push(Issue { field, problem });
@@ -81,7 +82,7 @@ pub fn validate_engine(
             Field::Port => {
                 if settings.port == 0 {
                     push(field, Problem::InvalidPort);
-                } else if let Some(other) = port_conflict(config, id, settings) {
+                } else if let Some(other) = port_conflict(config, &db.id, settings) {
                     push(field, Problem::PortConflict(other));
                 } else if !port_free(settings.port) {
                     push(field, Problem::PortInUse);
@@ -133,37 +134,36 @@ pub fn validate_engine(
     issues
 }
 
-/// Validates every enabled engine without probing ports. Used before
+/// Validates every enabled database without probing ports. Used before
 /// "Start all".
-pub fn validate_enabled(config: &AppConfig) -> Vec<(EngineId, Issue)> {
+pub fn validate_enabled(config: &AppConfig) -> Vec<(String, Issue)> {
     config
-        .engines
+        .databases
         .iter()
-        .filter(|(_, s)| s.enabled)
-        .flat_map(|(&id, s)| {
-            validate_engine(config, id, s, |_| true)
+        .filter(|db| db.settings.enabled)
+        .flat_map(|db| {
+            validate_engine(config, db, &db.settings, |_| true)
                 .into_iter()
-                .map(move |issue| (id, issue))
+                .map(move |issue| (db.id.clone(), issue))
         })
         .collect()
 }
 
-/// First other enabled engine that uses the same host port.
-pub fn port_conflict(
-    config: &AppConfig,
-    id: EngineId,
-    settings: &EngineSettings,
-) -> Option<EngineId> {
+/// Name of the first other enabled database that uses the same host port.
+pub fn port_conflict(config: &AppConfig, id: &str, settings: &EngineSettings) -> Option<String> {
     if !settings.enabled {
         return None;
     }
     config
-        .engines
+        .databases
         .iter()
-        .filter(|(&other, s)| {
-            other != id && s.enabled && other.engine().uses(Field::Port) && s.port == settings.port
+        .filter(|other| {
+            other.id != id
+                && other.settings.enabled
+                && other.engine.engine().uses(Field::Port)
+                && other.settings.port == settings.port
         })
-        .map(|(&other, _)| other)
+        .map(|other| other.name.clone())
         .next()
 }
 
@@ -229,7 +229,8 @@ mod tests {
     use super::*;
 
     fn check(config: &AppConfig, id: EngineId) -> Vec<Issue> {
-        validate_engine(config, id, config.engine(id), |_| true)
+        let db = config.first(id).unwrap();
+        validate_engine(config, db, &db.settings, |_| true)
     }
 
     #[test]
@@ -270,10 +271,13 @@ mod tests {
         let mut config = AppConfig::default();
         config.engine_mut(EngineId::MySql).port = 5432;
         let issues = check(&config, EngineId::MySql);
-        assert_eq!(issues[0].problem, Problem::PortConflict(EngineId::Postgres));
+        assert_eq!(
+            issues[0].problem,
+            Problem::PortConflict(EngineId::Postgres.display_name().into())
+        );
         assert_eq!(
             check(&config, EngineId::Postgres)[0].problem,
-            Problem::PortConflict(EngineId::MySql)
+            Problem::PortConflict(EngineId::MySql.display_name().into())
         );
 
         config.engine_mut(EngineId::Postgres).enabled = false;
@@ -289,7 +293,7 @@ mod tests {
         config.engine_mut(EngineId::InterBase).enabled = true;
         assert_eq!(
             check(&config, EngineId::Firebird)[0].problem,
-            Problem::PortConflict(EngineId::InterBase)
+            Problem::PortConflict(EngineId::InterBase.display_name().into())
         );
     }
 
@@ -297,7 +301,8 @@ mod tests {
     fn busy_port_is_a_warning() {
         let config = AppConfig::default();
         let id = EngineId::Postgres;
-        let issues = validate_engine(&config, id, config.engine(id), |_| false);
+        let db = config.first(id).unwrap();
+        let issues = validate_engine(&config, db, &db.settings, |_| false);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].problem, Problem::PortInUse);
         assert_eq!(issues[0].severity(), Severity::Warning);

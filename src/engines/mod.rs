@@ -13,7 +13,7 @@ pub mod sqlite;
 use serde::{Deserialize, Serialize};
 
 use crate::compose::{ComposeContext, Yaml};
-use crate::config::EngineSettings;
+use crate::config::{Database, EngineSettings};
 use crate::paths::AppPaths;
 
 /// Identifier of a supported engine. Also used as the compose service and
@@ -142,22 +142,33 @@ pub trait Engine: Sync {
     /// Full image reference for the configured version.
     fn image(&self, settings: &EngineSettings) -> String;
 
-    /// Compose services (name, definition). The first one is the main
-    /// service named after [`EngineId::key`].
-    fn services(&self, settings: &EngineSettings, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)>;
+    /// Compose services (name, definition) of `db`, named as
+    /// [`Database::services`] lists them.
+    fn services(&self, db: &Database, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)>;
 
-    /// Named volumes holding the engine's data (removed by "Reset data").
-    fn volumes(&self) -> &'static [&'static str] {
+    /// Suffixes of the named volumes holding the data (removed by "Reset
+    /// data"): `data` gives `<id>-data`.
+    fn volume_suffixes(&self) -> &'static [&'static str] {
         &[]
     }
 
-    /// Named volumes that survive "Reset data" (e.g. the InterBase license).
+    /// Named volumes that survive "Reset data" (the InterBase license),
+    /// shared by all databases of the engine.
     fn kept_volumes(&self) -> &'static [&'static str] {
         &[]
     }
 
-    /// Services to pass to `docker compose up` when starting the engine.
-    fn start_services(&self) -> &'static [&'static str];
+    /// Suffixes of the compose services of a database, the server first:
+    /// `""` is the server `<id>`, `"-init"` a helper `<id>-init`. All of them
+    /// are passed to `docker compose up`.
+    fn service_suffixes(&self) -> &'static [&'static str] {
+        &[""]
+    }
+
+    /// Most databases of this engine DBDock can run at once (`None`: any).
+    fn max_databases(&self) -> Option<usize> {
+        None
+    }
 
     /// Sample data script (`assets/seed/<engine>.sql`), if supported.
     fn seed_sql(&self) -> Option<&'static str> {
@@ -178,7 +189,7 @@ pub trait Engine: Sync {
 
     /// `docker compose` arguments that run the user's scripts on the
     /// existing database right now ("Run now"), if the engine can.
-    fn run_scripts_args(&self, _settings: &EngineSettings) -> Option<Vec<String>> {
+    fn run_scripts_args(&self, _db: &Database) -> Option<Vec<String>> {
         None
     }
 
@@ -193,7 +204,7 @@ pub trait Engine: Sync {
     }
 
     /// Connection details shown in the connection window.
-    fn connection(&self, settings: &EngineSettings, paths: &AppPaths) -> ConnectionInfo;
+    fn connection(&self, db: &Database, paths: &AppPaths) -> ConnectionInfo;
 }
 
 /// Ready-to-copy connection details.

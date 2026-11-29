@@ -1,6 +1,6 @@
 use super::{defaults, ConnectionInfo, Engine, EngineId, Field, HOST};
 use crate::compose::{self, ComposeContext, Yaml};
-use crate::config::EngineSettings;
+use crate::config::{Database, EngineSettings};
 use crate::paths::AppPaths;
 
 pub struct MsSql;
@@ -55,7 +55,8 @@ impl Engine for MsSql {
         format!("mcr.microsoft.com/mssql/server:{}", s.version)
     }
 
-    fn services(&self, s: &EngineSettings, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {
+    fn services(&self, db: &Database, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {
+        let s = &db.settings;
         let server = compose::service(self.image(s))
             .with("platform", "linux/amd64")
             .with(
@@ -69,7 +70,7 @@ impl Engine for MsSql {
             .with("ports", compose::ports(s, 1433))
             .with(
                 "volumes",
-                Yaml::Seq(vec![compose::volume("mssql-data", "/var/opt/mssql")]),
+                Yaml::Seq(vec![compose::volume(&db.volumes()[0], "/var/opt/mssql")]),
             )
             .with(
                 "healthcheck",
@@ -86,7 +87,9 @@ impl Engine for MsSql {
 
         // SQL Server images have no init-script folder, so a one-shot
         // container creates the database and the user once the server is up.
-        let sqlcmd = format!("{SQLCMD} -S mssql -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -b -f 65001");
+        let server_name = db.service();
+        let sqlcmd =
+            format!("{SQLCMD} -S {server_name} -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -b -f 65001");
         // This container runs on every start. The user's scripts run only
         // when it has just created the database, like the initdb folders of
         // the other images. The name is a validated identifier.
@@ -127,42 +130,43 @@ impl Engine for MsSql {
                 "volumes",
                 Yaml::Seq(vec![
                     compose::bind(&ctx.paths.seed_dir(), "/dbdock", true),
-                    compose::bind(
-                        &ctx.paths.scripts_dir(EngineId::MsSql),
-                        "/dbdock-scripts",
-                        true,
-                    ),
+                    compose::bind(&ctx.paths.scripts_dir(&db.id), "/dbdock-scripts", true),
                 ]),
             )
             .with("entrypoint", Yaml::strings(["/bin/bash", "-c", &script]))
             .with(
                 "depends_on",
-                Yaml::map().with("mssql", Yaml::map().with("condition", "service_healthy")),
+                Yaml::map().with(
+                    db.service(),
+                    Yaml::map().with("condition", "service_healthy"),
+                ),
             )
             .with("restart", "no");
 
-        vec![("mssql".into(), server), ("mssql-init".into(), init)]
+        let services = db.services();
+        vec![(services[0].clone(), server), (services[1].clone(), init)]
     }
 
-    fn volumes(&self) -> &'static [&'static str] {
-        &["mssql-data"]
+    fn volume_suffixes(&self) -> &'static [&'static str] {
+        &["data"]
     }
 
     // The init container has the scripts mounted and reaches the server.
-    fn run_scripts_args(&self, _s: &EngineSettings) -> Option<Vec<String>> {
+    fn run_scripts_args(&self, db: &Database) -> Option<Vec<String>> {
         let run = format!(
-            "{SQLCMD} -S mssql -U sa -P \"$MSSQL_SA_PASSWORD\" -C -b -f 65001 \
-             -d \"$DBDOCK_DB\" -i \"$f\""
+            "{SQLCMD} -S {} -U sa -P \"$MSSQL_SA_PASSWORD\" -C -b -f 65001 \
+             -d \"$DBDOCK_DB\" -i \"$f\"",
+            db.service()
         );
         Some(super::run_args(
-            "mssql-init",
+            &db.services()[1],
             "/bin/bash",
             super::scripts_loop("/dbdock-scripts/*.sql", &run),
         ))
     }
 
-    fn start_services(&self) -> &'static [&'static str] {
-        &["mssql", "mssql-init"]
+    fn service_suffixes(&self) -> &'static [&'static str] {
+        &["", "-init"]
     }
 
     fn seed_sql(&self) -> Option<&'static str> {
@@ -177,7 +181,8 @@ impl Engine for MsSql {
         true
     }
 
-    fn connection(&self, s: &EngineSettings, _paths: &AppPaths) -> ConnectionInfo {
+    fn connection(&self, db: &Database, _paths: &AppPaths) -> ConnectionInfo {
+        let s = &db.settings;
         ConnectionInfo::server(s, s.database.clone(), &s.user, &s.password)
             .with(
                 "ADO.NET",
@@ -209,7 +214,7 @@ mod tests {
 
     #[test]
     fn ado_net_string_trusts_the_certificate() {
-        let info = MsSql.connection(&MsSql.default_settings(), &AppPaths::new("/x"));
+        let info = MsSql.connection(&Database::first(MsSql.id()), &AppPaths::new("/x"));
         assert_eq!(
             info.strings[0].1,
             "Server=localhost,1433;Database=testdb;User Id=tester;Password=tester123;\

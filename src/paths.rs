@@ -50,24 +50,26 @@ impl AppPaths {
         self.seed_dir().join(format!("{}.sql", id.key()))
     }
 
-    pub fn sqlite_dir(&self) -> PathBuf {
-        self.base.join("sqlite")
+    /// Folder with the database file of a SQLite database: `sqlite` for the
+    /// first one (as in DBDock 0.1), `sqlite-2` and so on for more.
+    pub fn sqlite_dir(&self, id: &str) -> PathBuf {
+        self.base.join(id)
     }
 
-    /// The user's own `.sql` files for an engine, run when its data is
+    /// The user's own `.sql` files for a database, run when its data is
     /// created (after the sample data).
-    pub fn scripts_dir(&self, id: EngineId) -> PathBuf {
-        self.base.join("scripts").join(id.key())
+    pub fn scripts_dir(&self, id: &str) -> PathBuf {
+        self.base.join("scripts").join(id)
     }
 
-    /// Generated `/docker-entrypoint-initdb.d` contents of an engine: the
+    /// Generated `/docker-entrypoint-initdb.d` contents of a database: the
     /// seed and copies of the user's scripts, rebuilt before every start.
-    pub fn init_dir(&self, id: EngineId) -> PathBuf {
-        self.base.join("init").join(id.key())
+    pub fn init_dir(&self, id: &str) -> PathBuf {
+        self.base.join("init").join(id)
     }
 
-    /// Saved copies of an engine's data, see [`crate::snapshots`].
-    pub fn snapshots_dir(&self, id: EngineId) -> PathBuf {
-        self.base.join("snapshots").join(id.key())
+    /// Saved copies of a database's data, see [`crate::snapshots`].
+    pub fn snapshots_dir(&self, id: &str) -> PathBuf {
+        self.base.join("snapshots").join(id)
     }
 }

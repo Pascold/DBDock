@@ -5,6 +5,7 @@ use egui::RichText;
 
 use super::theme::WARNING_COLOR;
 use crate::app::{Action, DbDockApp, KEPT_SNAPSHOTS};
+use crate::config::{Database, DbId};
 use crate::engines::EngineId;
 use crate::i18n::{t, tf};
 use crate::snapshots::{self, format_size, Snapshot};
@@ -13,7 +14,7 @@ use crate::snapshots::{self, format_size, Snapshot};
 const LARGE_TOTAL: u64 = 5_000_000_000;
 
 pub struct SnapshotsWindow {
-    pub engine: EngineId,
+    pub db: DbId,
     /// Read from disk when the window opens and after every change.
     pub list: Vec<Snapshot>,
     /// Snapshot waiting for "Restore" or "Delete" to be confirmed.
@@ -29,10 +30,10 @@ pub enum Confirm {
 }
 
 impl SnapshotsWindow {
-    pub fn new(engine: EngineId, paths: &crate::paths::AppPaths) -> Self {
+    pub fn new(db: &Database, paths: &crate::paths::AppPaths) -> Self {
         Self {
-            engine,
-            list: snapshots::list(paths, engine),
+            db: db.id.clone(),
+            list: snapshots::list(paths, db),
             confirm: None,
             confirm_prune: false,
         }
@@ -44,16 +45,19 @@ impl DbDockApp {
         let Some(window) = &self.snapshots_window else {
             return;
         };
-        let id = window.engine;
-        let settings = self.config.engine(id);
-        let status = self.status(id);
-        let busy = self.running_op(id).is_some();
+        let Some(db) = self.config.database(&window.db).cloned() else {
+            self.snapshots_window = None;
+            return;
+        };
+        let id = db.id.clone();
+        let status = self.status(&id);
+        let busy = self.running_op(&id).is_some();
         let file_busy = self.file_job.is_some();
         let mut open = true;
         let mut confirm = window.confirm.clone();
         let mut confirm_prune = window.confirm_prune;
 
-        egui::Window::new(tf("snapshots.title", &[("engine", &id.display_name())]))
+        egui::Window::new(tf("snapshots.title", &[("engine", &db.name)]))
             .id(egui::Id::unique("snapshots-window"))
             .open(&mut open)
             .collapsible(false)
@@ -69,17 +73,17 @@ impl DbDockApp {
                     if !status.is_created() {
                         save.on_disabled_hover_text(t("snapshots.not_created"));
                     } else if save.clicked() {
-                        actions.push(Action::SaveSnapshot(id));
+                        actions.push(Action::SaveSnapshot(id.clone()));
                     }
                     if ui
                         .add_enabled(!file_busy, egui::Button::new(t("snapshots.import")))
                         .on_hover_text(t("snapshots.import_hint"))
                         .clicked()
                     {
-                        actions.push(Action::ImportSnapshot);
+                        actions.push(Action::ImportSnapshot(id.clone()));
                     }
                     if ui.button(t("common.open_folder")).clicked() {
-                        actions.push(Action::OpenFolder(self.paths.snapshots_dir(id)));
+                        actions.push(Action::OpenFolder(self.paths.snapshots_dir(&id)));
                     }
                     if busy || file_busy {
                         ui.spinner();
@@ -105,9 +109,9 @@ impl DbDockApp {
                                 for snapshot in &window.list {
                                     row(
                                         ui,
-                                        id,
+                                        &db,
                                         snapshot,
-                                        snapshot.fits(id, settings),
+                                        snapshot.fits(&db),
                                         busy,
                                         file_busy,
                                         &mut confirm,
@@ -149,7 +153,7 @@ impl DbDockApp {
                             )
                             .clicked()
                         {
-                            actions.push(Action::PruneSnapshots(id));
+                            actions.push(Action::PruneSnapshots(id.clone()));
                             confirm_prune = false;
                         }
                         if ui.button(t("common.cancel")).clicked() {
@@ -177,7 +181,9 @@ impl DbDockApp {
     /// Reads the snapshot list again (after saving, restoring or deleting).
     pub(crate) fn refresh_snapshots(&mut self) {
         if let Some(window) = &mut self.snapshots_window {
-            window.list = snapshots::list(&self.paths, window.engine);
+            if let Some(db) = self.config.database(&window.db) {
+                window.list = snapshots::list(&self.paths, db);
+            }
             window.confirm = None;
             window.confirm_prune = false;
         }
@@ -187,7 +193,7 @@ impl DbDockApp {
 #[allow(clippy::too_many_arguments)]
 fn row(
     ui: &mut egui::Ui,
-    id: EngineId,
+    db: &Database,
     snapshot: &Snapshot,
     fits: bool,
     busy: bool,
@@ -204,7 +210,7 @@ fn row(
         ui.label(RichText::new(details).small().weak());
     });
     ui.vertical(|ui| {
-        if id != EngineId::Sqlite {
+        if db.engine != EngineId::Sqlite {
             if snapshot.version_unknown() {
                 ui.colored_label(WARNING_COLOR, t("snapshots.version_unknown"))
                     .on_hover_text(t("snapshots.version_unknown_hint"));
@@ -241,8 +247,12 @@ fn row(
                     .clicked()
                 {
                     actions.push(match what {
-                        Confirm::Restore => Action::RestoreSnapshot(id, snapshot.name.clone()),
-                        Confirm::Delete => Action::DeleteSnapshot(id, snapshot.name.clone()),
+                        Confirm::Restore => {
+                            Action::RestoreSnapshot(db.id.clone(), snapshot.name.clone())
+                        }
+                        Confirm::Delete => {
+                            Action::DeleteSnapshot(db.id.clone(), snapshot.name.clone())
+                        }
                     });
                     *confirm = None;
                 }
@@ -267,7 +277,7 @@ fn row(
                     .on_hover_text(t("snapshots.export_hint"))
                     .clicked()
                 {
-                    actions.push(Action::ExportSnapshot(id, snapshot.name.clone()));
+                    actions.push(Action::ExportSnapshot(db.id.clone(), snapshot.name.clone()));
                 }
                 if ui
                     .add_enabled(!busy, egui::Button::new(t("snapshots.delete")))

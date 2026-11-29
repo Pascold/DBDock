@@ -221,10 +221,10 @@ fn row(ui: &mut egui::Ui, image: &ImageInfo, selected: &mut BTreeSet<String>, wo
         }
     }
     ui.label(format_size(image.size));
-    if image.configured {
+    if !image.used_by.is_empty() {
         ui.label(tf(
             "images.configured",
-            &[("engine", &image.engine.display_name())],
+            &[("engine", &image.used_by.join(", "))],
         ));
     } else if !unused {
         ui.label(t("images.in_use"))

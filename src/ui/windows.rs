@@ -6,6 +6,7 @@ use egui::{Align2, RichText};
 
 use super::theme::ERROR_COLOR;
 use crate::app::{Action, DbDockApp};
+use crate::config::DbId;
 use crate::engines::EngineId;
 use crate::i18n::{t, tf};
 
@@ -14,7 +15,7 @@ const LOGS_REFRESH: Duration = Duration::from_secs(3);
 
 /// State of the logs window.
 pub struct LogsWindow {
-    pub engine: EngineId,
+    pub db: DbId,
     /// `None` until the first fetch finished.
     pub text: Option<Result<String, String>>,
     pub loading: bool,
@@ -23,9 +24,9 @@ pub struct LogsWindow {
 }
 
 impl LogsWindow {
-    pub fn new(engine: EngineId) -> Self {
+    pub fn new(db: DbId) -> Self {
         Self {
-            engine,
+            db,
             text: None,
             loading: false,
             auto_refresh: true,
@@ -43,14 +44,20 @@ impl LogsWindow {
 
 impl DbDockApp {
     pub(crate) fn connection_window_ui(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
-        let Some(id) = self.connection_window else {
+        let Some(db) = self
+            .connection_window
+            .as_deref()
+            .and_then(|id| self.config.database(id))
+        else {
+            self.connection_window = None;
             return;
         };
-        let engine = id.engine();
-        let info = engine.connection(self.config.engine(id), &self.paths);
+        let id = db.engine;
+        let info = id.engine().connection(db, &self.paths);
+        let sqlite_dir = self.paths.sqlite_dir(&db.id);
         let mut open = true;
-        egui::Window::new(tf("connection.title", &[("engine", &id.display_name())]))
-            .id(egui::Id::unique(("connection", id.key())))
+        egui::Window::new(tf("connection.title", &[("engine", &db.name)]))
+            .id(egui::Id::unique(("connection", db.id.as_str())))
             .open(&mut open)
             .collapsible(false)
             .default_width(560.0)
@@ -104,7 +111,7 @@ impl DbDockApp {
                 if id == EngineId::Sqlite {
                     ui.add_space(6.0);
                     if ui.button(t("common.open_folder")).clicked() {
-                        actions.push(Action::OpenFolder(self.paths.sqlite_dir()));
+                        actions.push(Action::OpenFolder(sqlite_dir.clone()));
                     }
                 }
             });
@@ -117,9 +124,13 @@ impl DbDockApp {
         let Some(logs) = &mut self.logs_window else {
             return;
         };
+        let Some(name) = self.config.database(&logs.db).map(|db| db.name.clone()) else {
+            self.logs_window = None;
+            return;
+        };
         let mut open = true;
         let mut refresh = false;
-        egui::Window::new(tf("logs.title", &[("engine", &logs.engine.display_name())]))
+        egui::Window::new(tf("logs.title", &[("engine", &name)]))
             .id(egui::Id::unique("logs-window"))
             .open(&mut open)
             .default_width(760.0)
@@ -177,21 +188,28 @@ impl DbDockApp {
         }
         if logs.needs_refresh() {
             logs.loading = true;
-            let engine = logs.engine;
-            self.docker.logs(&self.paths.compose_file(), engine);
+            if let Some(db) = self.config.database(&logs.db) {
+                self.docker.logs(&self.paths.compose_file(), db);
+            }
         } else if logs.auto_refresh {
             ctx.request_repaint_after(LOGS_REFRESH);
         }
     }
 
     pub(crate) fn reset_confirm_ui(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
-        let Some(id) = self.confirm_reset else {
+        let Some(db) = self
+            .confirm_reset
+            .as_deref()
+            .and_then(|id| self.config.database(id))
+        else {
+            self.confirm_reset = None;
             return;
         };
+        let (id, db_id) = (db.engine, db.id.clone());
         let mut close = false;
         let modal = egui::Modal::new(egui::Id::unique("reset-confirm")).show(ctx, |ui| {
             ui.set_max_width(420.0);
-            ui.heading(tf("reset.title", &[("engine", &id.display_name())]));
+            ui.heading(tf("reset.title", &[("engine", &db.name)]));
             ui.add_space(6.0);
             ui.label(if id == EngineId::Sqlite {
                 t("reset.text_sqlite")
@@ -217,7 +235,7 @@ impl DbDockApp {
                 let delete =
                     egui::Button::new(RichText::new(t("reset.confirm")).color(ERROR_COLOR));
                 if ui.add(delete).clicked() {
-                    actions.push(Action::ResetConfirmed(id));
+                    actions.push(Action::ResetConfirmed(db_id.clone()));
                     close = true;
                 }
                 if ui.button(t("common.cancel")).clicked() {

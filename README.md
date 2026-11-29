@@ -29,6 +29,11 @@ you, so you don't need to know Docker. You only need to have it installed.
 
 - **Seven engines**: PostgreSQL, MariaDB, MySQL, MS SQL Server, Firebird,
   InterBase and SQLite, each in its own container.
+- **Several databases per engine**: **Add database** creates another one,
+  for example PostgreSQL 13 next to PostgreSQL 17 or one MySQL per project,
+  each with its own name, port, data, scripts and snapshots. **Remove**
+  takes one away, with or without its data. (InterBase runs once: it has one
+  license.)
 - **One click** to start, stop, restart or reset a database, or to start all
   enabled ones at once. Live status (Healthy, Starting, Stopped, ...) from
   the containers' healthchecks.
@@ -292,7 +297,6 @@ which validates generated files with `docker compose config`.
 ## Roadmap
 
 - More engines: Oracle Database Free, IBM Db2, ClickHouse, MongoDB, Redis.
-- Several instances or versions of the same engine side by side.
 - Signed and notarized releases, a macOS app bundle.
 
 Ideas and pull requests are welcome.

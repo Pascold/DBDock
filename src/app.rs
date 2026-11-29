@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::compose::{self, ComposeContext};
 use crate::config::validate::{self, Severity};
-use crate::config::{AppConfig, Language, Theme};
+use crate::config::{AppConfig, Database, DbId, Language, Theme};
 use crate::docker::status::{engine_status, ContainerState, EngineStatus};
 use crate::docker::worker::{Docker, Event, OpId, OpKind};
 use crate::docker::DockerCheck;
@@ -30,7 +30,7 @@ pub(crate) const KEPT_SNAPSHOTS: usize = 3;
 /// Result of an export or import, which run on a background thread.
 pub(crate) enum FileJob {
     Exported(PathBuf),
-    Imported(EngineId),
+    Imported(DbId),
     Failed(String),
 }
 
@@ -38,13 +38,16 @@ pub(crate) enum FileJob {
 pub struct Operation {
     pub id: OpId,
     pub kind: OpKind,
-    /// Empty means "all engines" (Stop all).
-    pub engines: Vec<EngineId>,
+    /// Databases it works on; empty means all (Stop all).
+    pub engines: Vec<DbId>,
     pub output: Vec<String>,
     /// `None` while running.
     pub result: Option<Result<(), String>>,
-    /// Engine to disable once the operation succeeds.
-    pub disable_after: Option<EngineId>,
+    /// Database to disable once the operation succeeds.
+    pub disable_after: Option<DbId>,
+    /// Database to remove from the list once the operation succeeds, and
+    /// whether its scripts and snapshots go too.
+    pub remove_after: Option<(DbId, bool)>,
     /// Operations to start, one after the other, on the same engines once
     /// this one succeeds.
     pub then: Vec<OpKind>,
@@ -57,8 +60,8 @@ impl Operation {
         self.result.is_none()
     }
 
-    pub fn affects(&self, id: EngineId) -> bool {
-        self.engines.is_empty() || self.engines.contains(&id)
+    pub fn affects(&self, id: &str) -> bool {
+        self.engines.is_empty() || self.engines.iter().any(|e| e == id)
     }
 }
 
@@ -66,33 +69,33 @@ impl Operation {
 /// frame's UI code so drawing only needs shared access to the state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
-    Op(OpKind, Vec<EngineId>),
+    Op(OpKind, Vec<DbId>),
     StartAllEnabled,
     StopAll,
-    SetEnabled(EngineId, bool),
+    SetEnabled(DbId, bool),
     ShowOutput(OpId),
-    OpenSettings(EngineId),
-    OpenConnection(EngineId),
-    OpenLogs(EngineId),
+    OpenSettings(DbId),
+    OpenConnection(DbId),
+    OpenLogs(DbId),
     /// Run the user's scripts on the existing database.
-    RunScripts(EngineId),
-    OpenSnapshots(EngineId),
-    SaveSnapshot(EngineId),
+    RunScripts(DbId),
+    OpenSnapshots(DbId),
+    SaveSnapshot(DbId),
     /// Engine and snapshot name.
-    RestoreSnapshot(EngineId, String),
-    DeleteSnapshot(EngineId, String),
-    ExportSnapshot(EngineId, String),
-    /// Pick an exported snapshot and add it to its database.
-    ImportSnapshot,
+    RestoreSnapshot(DbId, String),
+    DeleteSnapshot(DbId, String),
+    ExportSnapshot(DbId, String),
+    /// Pick an exported snapshot and add it to this database.
+    ImportSnapshot(DbId),
     /// Delete all but the newest snapshots.
-    PruneSnapshots(EngineId),
+    PruneSnapshots(DbId),
     /// Copy text to the clipboard.
     Copy(String),
     /// Copy the main connection string of an engine.
-    CopyConnection(EngineId),
+    CopyConnection(DbId),
     /// Ask before deleting data.
-    ConfirmReset(EngineId),
-    ResetConfirmed(EngineId),
+    ConfirmReset(DbId),
+    ResetConfirmed(DbId),
     OpenFolder(PathBuf),
     ExportCompose,
     OpenInterBaseWizard,
@@ -108,6 +111,14 @@ pub enum Action {
     OpenImages,
     /// Remove these images (`postgres:16`).
     RemoveImages(Vec<String>),
+    /// Open the window to add a database.
+    OpenAddDatabase,
+    /// Add a database of this engine (with the given version and name).
+    AddDatabase(EngineId, String, String),
+    /// Ask before removing a database.
+    ConfirmRemove(DbId),
+    /// Remove a database; with `true` also its data, scripts and snapshots.
+    RemoveDatabase(DbId, bool),
 }
 
 pub struct DbDockApp {
@@ -117,7 +128,7 @@ pub struct DbDockApp {
     /// `None` while the check runs.
     pub(crate) docker_check: Option<DockerCheck>,
     pub(crate) containers: Vec<ContainerState>,
-    pub(crate) statuses: BTreeMap<EngineId, EngineStatus>,
+    pub(crate) statuses: BTreeMap<DbId, EngineStatus>,
     /// Set when the last status refresh failed.
     pub(crate) status_error: Option<String>,
     pub(crate) operations: Vec<Operation>,
@@ -125,11 +136,13 @@ pub struct DbDockApp {
     /// Operation shown in the output window.
     pub(crate) output_window: Option<OpId>,
     pub(crate) settings: Option<SettingsDraft>,
-    pub(crate) connection_window: Option<EngineId>,
+    pub(crate) connection_window: Option<DbId>,
     pub(crate) logs_window: Option<LogsWindow>,
     pub(crate) snapshots_window: Option<crate::ui::snapshots::SnapshotsWindow>,
     pub(crate) images_window: Option<crate::ui::images::ImagesWindow>,
-    pub(crate) confirm_reset: Option<EngineId>,
+    pub(crate) confirm_reset: Option<DbId>,
+    pub(crate) add_window: Option<crate::ui::databases::AddDatabase>,
+    pub(crate) confirm_remove: Option<crate::ui::databases::RemoveDatabase>,
     pub(crate) interbase_wizard: bool,
     /// Kept alive: on X11 the clipboard content disappears with its owner.
     clipboard: Option<arboard::Clipboard>,
@@ -185,6 +198,8 @@ impl DbDockApp {
             snapshots_window: None,
             images_window: None,
             confirm_reset: None,
+            add_window: None,
+            confirm_remove: None,
             interbase_wizard: false,
             clipboard: None,
             update_checked: update_rx.as_ref().map(|_| Instant::now()),
@@ -201,19 +216,24 @@ impl DbDockApp {
         app
     }
 
-    pub(crate) fn status(&self, id: EngineId) -> EngineStatus {
+    pub(crate) fn status(&self, id: &str) -> EngineStatus {
         self.statuses
-            .get(&id)
+            .get(id)
             .copied()
             .unwrap_or(EngineStatus::NotCreated)
     }
 
-    /// The running operation affecting `id`, if any.
-    pub(crate) fn running_op(&self, id: EngineId) -> Option<&Operation> {
+    /// The running operation affecting database `id`, if any.
+    pub(crate) fn running_op(&self, id: &str) -> Option<&Operation> {
         self.operations
             .iter()
             .rev()
             .find(|op| op.is_running() && op.affects(id))
+    }
+
+    /// The database `id`, if it still exists.
+    pub(crate) fn db(&self, id: &str) -> Option<&Database> {
+        self.config.database(id)
     }
 
     pub(crate) fn operation(&self, id: OpId) -> Option<&Operation> {
@@ -289,11 +309,10 @@ impl DbDockApp {
         self.usage_checked = Some(Instant::now());
         let (tx, rx) = std::sync::mpsc::channel();
         let paths = self.paths.clone();
-        let sqlite_file =
-            crate::engines::sqlite::database_file(self.config.engine(EngineId::Sqlite), &paths);
+        let config = self.config.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(crate::docker::usage::read(&paths, &sqlite_file));
+            let _ = tx.send(crate::docker::usage::read(&paths, &config));
             ctx.request_repaint();
         });
         self.usage_rx = Some(rx);
@@ -364,8 +383,8 @@ impl DbDockApp {
                     }
                 }
                 Event::Finished { op, result } => self.on_finished(op, result),
-                Event::Logs { engine, result } => {
-                    if let Some(logs) = self.logs_window.as_mut().filter(|l| l.engine == engine) {
+                Event::Logs { db, result } => {
+                    if let Some(logs) = self.logs_window.as_mut().filter(|l| l.db == db) {
                         logs.text = Some(result);
                         logs.loading = false;
                         logs.fetched_at = Some(std::time::Instant::now());
@@ -385,14 +404,18 @@ impl DbDockApp {
     }
 
     fn update_statuses(&mut self) {
-        let sqlite_file = crate::engines::sqlite::database_file(
-            self.config.engine(EngineId::Sqlite),
-            &self.paths,
-        );
-        let sqlite_exists = sqlite_file.is_file();
-        self.statuses = EngineId::ALL
-            .into_iter()
-            .map(|id| (id, engine_status(id, &self.containers, sqlite_exists)))
+        self.statuses = self
+            .config
+            .databases
+            .iter()
+            .map(|db| {
+                let file_exists = db.engine == EngineId::Sqlite
+                    && crate::engines::sqlite::database_file(db, &self.paths).is_file();
+                (
+                    db.id.clone(),
+                    engine_status(db, &self.containers, file_exists),
+                )
+            })
             .collect();
     }
 
@@ -403,21 +426,26 @@ impl DbDockApp {
         let op = &mut self.operations[index];
         op.result = Some(result.clone());
         let disable = op.disable_after.take();
+        let remove = op.remove_after.take();
         let then = std::mem::take(&mut op.then);
         let engines = op.engines.clone();
-        let names = engine_names(&op.engines);
         let kind = op.kind;
+        let names = self.db_names(&engines);
 
         match result {
             Ok(()) => {
-                if let Some(engine) = disable {
-                    self.config.engine_mut(engine).enabled = false;
+                if let Some(db) = disable {
+                    if let Some(db) = self.config.database_mut(&db) {
+                        db.settings.enabled = false;
+                    }
                     self.save_config();
                     if !self.any_running() {
                         self.write_compose();
                     }
                 }
-                if let Some((&next, rest)) = then.split_first() {
+                if let Some((db, everything)) = remove {
+                    self.forget_database(&db, everything);
+                } else if let Some((&next, rest)) = then.split_first() {
                     self.continue_with(next, engines, rest.to_vec());
                 } else {
                     self.toasts
@@ -444,16 +472,27 @@ impl DbDockApp {
     }
 
     /// Starts the next step of a chain (see [`Operation::then`]).
-    fn continue_with(&mut self, kind: OpKind, engines: Vec<EngineId>, rest: Vec<OpKind>) {
+    fn continue_with(&mut self, kind: OpKind, engines: Vec<DbId>, rest: Vec<OpKind>) {
         let op = match (kind, engines.as_slice()) {
             // A reset also deletes the SQLite file; the snapshot before it
             // was the previous step.
-            (OpKind::Reset, &[id]) => self.reset_now(id),
+            (OpKind::Reset, [id]) => self.reset_now(&id.clone()),
             _ => self.start_op(kind, engines, None),
         };
         if let Some(op) = op.and_then(|op| self.operations.iter_mut().find(|o| o.id == op)) {
             op.then = rest;
         }
+    }
+
+    /// Card names of `ids` for messages ("PostgreSQL, Shop").
+    pub(crate) fn db_names(&self, ids: &[DbId]) -> String {
+        if ids.is_empty() {
+            return t("app.all_databases").to_owned();
+        }
+        ids.iter()
+            .map(|id| self.db(id).map_or(id.as_str(), |db| db.name.as_str()))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     // -----------------------------------------------------------------------
@@ -468,8 +507,9 @@ impl DbDockApp {
             Action::StartAllEnabled => {
                 // InterBase is enabled by its wizard before the license exists.
                 let licensed = self.config.interbase_licensed;
-                let engines: Vec<_> = compose::enabled(&self.config)
-                    .filter(|&id| id != EngineId::InterBase || licensed)
+                let engines: Vec<DbId> = compose::enabled(&self.config)
+                    .filter(|db| db.engine != EngineId::InterBase || licensed)
+                    .map(|db| db.id.clone())
                     .collect();
                 if engines.is_empty() {
                     self.toasts.info(t("app.none_enabled"));
@@ -480,37 +520,49 @@ impl DbDockApp {
             Action::StopAll => {
                 self.start_op(OpKind::Stop, Vec::new(), None);
             }
-            Action::SetEnabled(id, enabled) => self.set_enabled(id, enabled),
+            Action::SetEnabled(id, enabled) => self.set_enabled(&id, enabled),
             Action::ShowOutput(op) => self.output_window = Some(op),
             Action::OpenConnection(id) => self.connection_window = Some(id),
             Action::OpenLogs(id) => self.logs_window = Some(LogsWindow::new(id)),
-            Action::RunScripts(id) => self.run_scripts(id),
+            Action::RunScripts(id) => self.run_scripts(&id),
             Action::OpenSnapshots(id) => {
-                self.snapshots_window =
-                    Some(crate::ui::snapshots::SnapshotsWindow::new(id, &self.paths));
+                if let Some(db) = self.db(&id) {
+                    self.snapshots_window =
+                        Some(crate::ui::snapshots::SnapshotsWindow::new(db, &self.paths));
+                }
             }
-            Action::SaveSnapshot(id) => self.save_snapshot(id),
-            Action::RestoreSnapshot(id, name) => self.restore_snapshot(id, &name),
-            Action::DeleteSnapshot(id, name) => self.delete_snapshot(id, &name),
-            Action::ExportSnapshot(id, name) => self.export_snapshot(ctx, id, &name),
-            Action::ImportSnapshot => self.import_snapshot(ctx),
-            Action::PruneSnapshots(id) => self.prune_snapshots(id),
+            Action::SaveSnapshot(id) => self.save_snapshot(&id),
+            Action::RestoreSnapshot(id, name) => self.restore_snapshot(&id, &name),
+            Action::DeleteSnapshot(id, name) => self.delete_snapshot(&id, &name),
+            Action::ExportSnapshot(id, name) => self.export_snapshot(ctx, &id, &name),
+            Action::ImportSnapshot(id) => self.import_snapshot(ctx, &id),
+            Action::PruneSnapshots(id) => self.prune_snapshots(&id),
             Action::OpenImages => self.open_images(ctx),
             Action::RemoveImages(references) => self.remove_images(ctx, references),
+            Action::OpenAddDatabase => {
+                self.add_window = Some(crate::ui::databases::AddDatabase::new(&self.config));
+            }
+            Action::AddDatabase(engine, version, name) => self.add_database(engine, version, name),
+            Action::ConfirmRemove(id) => {
+                self.confirm_remove = Some(crate::ui::databases::RemoveDatabase::new(id));
+            }
+            Action::RemoveDatabase(id, everything) => self.remove_database(&id, everything),
             Action::SetSnapshotBeforeReset(enabled) => {
                 self.config.snapshot_before_reset = enabled;
                 self.save_config();
             }
             Action::Copy(text) => self.copy(ctx, text),
             Action::CopyConnection(id) => {
-                let info = id.engine().connection(self.config.engine(id), &self.paths);
-                if let Some((_, value)) = info.strings.into_iter().next() {
-                    self.copy(ctx, value);
+                if let Some(db) = self.db(&id) {
+                    let info = db.engine.engine().connection(db, &self.paths);
+                    if let Some((_, value)) = info.strings.into_iter().next() {
+                        self.copy(ctx, value);
+                    }
                 }
             }
             Action::ConfirmReset(id) => self.confirm_reset = Some(id),
             Action::ResetConfirmed(id) => {
-                self.reset(id);
+                self.reset(&id);
             }
             Action::OpenFolder(path) => self.open_folder(&path),
             Action::ExportCompose => self.export_compose(),
@@ -525,10 +577,15 @@ impl DbDockApp {
                 self.config.interbase_licensed = true;
                 self.save_config();
                 self.interbase_wizard = false;
-                self.start_op(OpKind::Start, vec![EngineId::InterBase], None);
+                if let Some(db) = self.config.first(EngineId::InterBase) {
+                    let id = db.id.clone();
+                    self.start_op(OpKind::Start, vec![id], None);
+                }
             }
             Action::OpenSettings(id) => {
-                self.settings = Some(SettingsDraft::new(id, self.config.engine(id)));
+                if let Some(db) = self.db(&id) {
+                    self.settings = Some(SettingsDraft::new(db));
+                }
             }
             Action::RecheckDocker => {
                 self.docker_check = None;
@@ -560,36 +617,167 @@ impl DbDockApp {
     /// Enables InterBase (its service must be in the compose file for the
     /// registration command) and opens the license wizard.
     fn apply_interbase_wizard(&mut self) {
-        if !self.config.engine(EngineId::InterBase).enabled {
-            self.config.engine_mut(EngineId::InterBase).enabled = true;
+        let Some(db) = self
+            .config
+            .databases
+            .iter_mut()
+            .find(|db| db.engine == EngineId::InterBase)
+        else {
+            return;
+        };
+        if !db.settings.enabled {
+            db.settings.enabled = true;
             self.save_config();
         }
         self.write_compose();
         self.interbase_wizard = true;
     }
 
-    fn set_enabled(&mut self, id: EngineId, enabled: bool) {
+    fn set_enabled(&mut self, id: &str, enabled: bool) {
+        let Some(engine) = self.db(id).map(|db| db.engine) else {
+            return;
+        };
         if !enabled && self.status(id).is_created() {
             // Remove the containers while the service is still in the
             // compose file; the data volume is kept.
-            self.start_op(OpKind::Remove, vec![id], Some(id));
+            self.start_op(OpKind::Remove, vec![id.to_owned()], Some(id.to_owned()));
             return;
         }
-        if enabled && id == EngineId::InterBase && !self.config.interbase_licensed {
+        if enabled && engine == EngineId::InterBase && !self.config.interbase_licensed {
             // InterBase cannot start before its license is registered.
             self.apply_interbase_wizard();
             return;
         }
-        self.config.engine_mut(id).enabled = enabled;
+        if let Some(db) = self.config.database_mut(id) {
+            db.settings.enabled = enabled;
+        }
         self.save_config();
+    }
+
+    // -----------------------------------------------------------------------
+    // Adding and removing databases
+    // -----------------------------------------------------------------------
+
+    fn add_database(&mut self, engine: EngineId, version: String, name: String) {
+        if !self.config.can_add(engine) {
+            return;
+        }
+        let mut db = self.config.new_database(engine);
+        if !version.trim().is_empty() {
+            db.settings.version = version.trim().to_owned();
+        }
+        if !name.trim().is_empty() {
+            db.name = name.trim().to_owned();
+        }
+        // InterBase needs its wizard before it may start.
+        if engine == EngineId::InterBase {
+            db.settings.enabled = false;
+        }
+        let id = db.id.clone();
+        let display = db.name.clone();
+        self.config.databases.push(db);
+        self.save_config();
+        if !self.any_running() {
+            self.write_compose();
+        }
+        self.update_statuses();
+        self.refresh_usage();
+        self.add_window = None;
+        self.toasts
+            .success(tf("databases.added", &[("name", &display)]));
+        // Show the new card's settings: name, port and passwords.
+        if let Some(db) = self.db(&id) {
+            self.settings = Some(SettingsDraft::new(db));
+        }
+    }
+
+    /// Removes the containers of `id` (and with `everything` its data
+    /// volumes, scripts and snapshots), then the database from the list.
+    fn remove_database(&mut self, id: &str, everything: bool) {
+        self.confirm_remove = None;
+        let Some(db) = self.db(id) else {
+            return;
+        };
+        let created = self.status(id).is_created();
+        let has_volumes = !db.volumes().is_empty();
+        if !created && !(everything && has_volumes) {
+            self.forget_database(id, everything);
+            return;
+        }
+        let kind = if everything {
+            OpKind::Reset
+        } else {
+            OpKind::Remove
+        };
+        // The compose file still has the services, so Docker finds them.
+        if let Some(op) = self.start_op(kind, vec![id.to_owned()], None) {
+            if let Some(op) = self.operations.iter_mut().find(|o| o.id == op) {
+                op.remove_after = Some((id.to_owned(), everything));
+            }
+        }
+    }
+
+    /// Takes `id` off the list (its containers are gone), optionally with
+    /// its files.
+    fn forget_database(&mut self, id: &str, everything: bool) {
+        let Some(db) = self.db(id).cloned() else {
+            return;
+        };
+        if everything {
+            let mut dirs = vec![
+                self.paths.scripts_dir(&db.id),
+                self.paths.init_dir(&db.id),
+                self.paths.snapshots_dir(&db.id),
+            ];
+            if db.engine == EngineId::Sqlite {
+                dirs.push(self.paths.sqlite_dir(&db.id));
+            }
+            for dir in dirs {
+                if let Err(e) = std::fs::remove_dir_all(&dir) {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        self.toasts.error(tf(
+                            "app.delete_failed",
+                            &[("path", &dir.display()), ("error", &e)],
+                        ));
+                    }
+                }
+            }
+        }
+        self.config.remove_database(&db.id);
+        self.save_config();
+        if !self.any_running() {
+            self.write_compose();
+        }
+        for window in [&mut self.connection_window, &mut self.confirm_reset] {
+            if window.as_deref() == Some(db.id.as_str()) {
+                *window = None;
+            }
+        }
+        if self.logs_window.as_ref().is_some_and(|l| l.db == db.id) {
+            self.logs_window = None;
+        }
+        if self
+            .snapshots_window
+            .as_ref()
+            .is_some_and(|w| w.db == db.id)
+        {
+            self.snapshots_window = None;
+        }
+        if self.settings.as_ref().is_some_and(|s| s.db == db.id) {
+            self.settings = None;
+        }
+        self.update_statuses();
+        self.refresh_usage();
+        self.toasts
+            .success(tf("databases.removed", &[("name", &db.name)]));
     }
 
     fn settings_window_ui(&mut self, ctx: &egui::Context) {
         let Some(mut draft) = self.settings.take() else {
             return;
         };
-        let id = draft.engine;
-        let status = self.status(id);
+        let id = draft.db.clone();
+        let status = self.status(&id);
         let outcome = draft.show(ctx, &self.config, status);
         if outcome == SettingsOutcome::Open {
             self.settings = Some(draft);
@@ -598,20 +786,34 @@ impl DbDockApp {
         if outcome == SettingsOutcome::Cancel {
             return;
         }
-
+        let Some(db) = self.config.database_mut(&id) else {
+            return;
+        };
         // The enabled switch lives on the card; keep its current value.
         let mut settings = draft.settings;
-        settings.enabled = self.config.engine(id).enabled;
-        *self.config.engine_mut(id) = settings;
+        settings.enabled = db.settings.enabled;
+        db.settings = settings;
+        let name = draft.name.trim();
+        db.name = if name.is_empty() {
+            db.engine.display_name().to_owned()
+        } else {
+            name.to_owned()
+        };
+        let display = db.name.clone();
         self.save_config();
         match outcome {
             SettingsOutcome::SaveAndRecreate => {
                 self.start_op(OpKind::Recreate, vec![id], None);
             }
-            SettingsOutcome::SaveAndReset => self.reset_and_start(id),
-            _ => self
-                .toasts
-                .success(tf("app.settings_saved", &[("engine", &id.display_name())])),
+            SettingsOutcome::SaveAndReset => self.reset_and_start(&id),
+            _ => {
+                // A new name shows on the card right away.
+                if !self.any_running() {
+                    self.write_compose();
+                }
+                self.toasts
+                    .success(tf("app.settings_saved", &[("engine", &display)]));
+            }
         }
     }
 
@@ -675,7 +877,7 @@ impl DbDockApp {
     }
 
     /// Deletes the data of `id` and starts it again with the current settings.
-    pub(crate) fn reset_and_start(&mut self, id: EngineId) {
+    pub(crate) fn reset_and_start(&mut self, id: &str) {
         if let Some(op) = self.reset(id) {
             if let Some(op) = self.operations.iter_mut().find(|o| o.id == op) {
                 op.then.push(OpKind::Start);
@@ -685,14 +887,17 @@ impl DbDockApp {
 
     /// Removes the container and data of `id`, after saving a snapshot of the
     /// data if that is switched on. Returns the first operation of the chain.
-    pub(crate) fn reset(&mut self, id: EngineId) -> Option<OpId> {
+    pub(crate) fn reset(&mut self, id: &str) -> Option<OpId> {
+        let db = self.db(id)?.clone();
         let has_data = self.status(id).is_created();
-        if !(self.config.snapshot_before_reset && has_data && crate::snapshots::supported(id)) {
+        if !(self.config.snapshot_before_reset
+            && has_data
+            && crate::snapshots::supported(db.engine))
+        {
             return self.reset_now(id);
         }
-        let settings = self.config.engine(id).clone();
-        let version = crate::docker::status::data_version(id, &self.containers, &settings.version);
-        let snapshot = match crate::snapshots::prepare(&self.paths, id, &version, true) {
+        let version = crate::docker::status::data_version(&db, &self.containers);
+        let snapshot = match crate::snapshots::prepare(&self.paths, &db, &version, true) {
             Ok(snapshot) => snapshot,
             Err(e) => {
                 self.toasts.error(tf(
@@ -709,8 +914,7 @@ impl DbDockApp {
         // No need to start the server again: the reset removes it.
         let commands = crate::snapshots::save_commands(
             &self.paths,
-            id,
-            &settings,
+            &db,
             &snapshot,
             self.server_up(id),
             false,
@@ -729,9 +933,10 @@ impl DbDockApp {
     }
 
     /// Removes the container and data of `id` right away.
-    fn reset_now(&mut self, id: EngineId) -> Option<OpId> {
-        if id == EngineId::Sqlite {
-            let file = crate::engines::sqlite::database_file(self.config.engine(id), &self.paths);
+    fn reset_now(&mut self, id: &str) -> Option<OpId> {
+        let db = self.db(id)?;
+        if db.engine == EngineId::Sqlite {
+            let file = crate::engines::sqlite::database_file(db, &self.paths);
             if let Err(e) = std::fs::remove_file(&file) {
                 if e.kind() != std::io::ErrorKind::NotFound {
                     self.toasts.error(tf(
@@ -742,15 +947,15 @@ impl DbDockApp {
                 }
             }
         }
-        self.start_op(OpKind::Reset, vec![id], None)
+        self.start_op(OpKind::Reset, vec![id.to_owned()], None)
     }
 
     /// Validates, writes the compose file and starts the operation.
     pub(crate) fn start_op(
         &mut self,
         kind: OpKind,
-        engines: Vec<EngineId>,
-        disable_after: Option<EngineId>,
+        engines: Vec<DbId>,
+        disable_after: Option<DbId>,
     ) -> Option<OpId> {
         self.begin_op(kind, engines, disable_after, None)
     }
@@ -760,17 +965,17 @@ impl DbDockApp {
     fn start_planned(
         &mut self,
         kind: OpKind,
-        id: EngineId,
+        id: &str,
         commands: Vec<Vec<String>>,
     ) -> Option<OpId> {
-        self.begin_op(kind, vec![id], None, Some(commands))
+        self.begin_op(kind, vec![id.to_owned()], None, Some(commands))
     }
 
     fn begin_op(
         &mut self,
         kind: OpKind,
-        engines: Vec<EngineId>,
-        disable_after: Option<EngineId>,
+        engines: Vec<DbId>,
+        disable_after: Option<DbId>,
         plan: Option<Vec<Vec<String>>>,
     ) -> Option<OpId> {
         if !self
@@ -781,16 +986,19 @@ impl DbDockApp {
             self.toasts.error(t("app.docker_unavailable"));
             return None;
         }
-        if let Some(busy) = engines.iter().find(|&&id| self.running_op(id).is_some()) {
-            self.toasts
-                .info(tf("app.busy", &[("engine", &busy.display_name())]));
+        if let Some(busy) = engines.iter().find(|id| self.running_op(id).is_some()) {
+            let name = self.db_names(std::slice::from_ref(busy));
+            self.toasts.info(tf("app.busy", &[("engine", &name)]));
             return None;
         }
         if matches!(kind, OpKind::Start | OpKind::Recreate | OpKind::Restart) {
             let errors: Vec<String> = validate::validate_enabled(&self.config)
                 .into_iter()
                 .filter(|(id, issue)| engines.contains(id) && issue.severity() == Severity::Error)
-                .map(|(id, issue)| format!("{}: {}", id.display_name(), issue_text(&issue)))
+                .map(|(id, issue)| {
+                    let name = self.db_names(std::slice::from_ref(&id));
+                    format!("{name}: {}", issue_text(&issue))
+                })
                 .collect();
             if !errors.is_empty() {
                 self.toasts
@@ -802,7 +1010,13 @@ impl DbDockApp {
         let file = self.write_compose()?;
         let id = match plan {
             Some(commands) => self.docker.run_commands(commands),
-            None => self.docker.run_op(kind, &file, &engines),
+            None => {
+                let dbs: Vec<&Database> = engines
+                    .iter()
+                    .filter_map(|id| self.config.database(id))
+                    .collect();
+                self.docker.run_op(kind, &file, &dbs)
+            }
         };
         self.operations.push(Operation {
             id,
@@ -811,6 +1025,7 @@ impl DbDockApp {
             output: Vec::new(),
             result: None,
             disable_after,
+            remove_after: None,
             then: Vec::new(),
             pull: None,
         });
@@ -821,11 +1036,14 @@ impl DbDockApp {
     // Scripts and snapshots
     // -----------------------------------------------------------------------
 
-    fn run_scripts(&mut self, id: EngineId) {
-        let settings = self.config.engine(id);
-        let Some(args) = id.engine().run_scripts_args(settings) else {
+    fn run_scripts(&mut self, id: &str) {
+        let Some(db) = self.db(id) else {
             return;
         };
+        let Some(args) = db.engine.engine().run_scripts_args(db) else {
+            return;
+        };
+        let (engine, name) = (db.engine, db.name.clone());
         if crate::compose::user_scripts(&self.paths, id).is_empty() {
             self.toasts.info(tf(
                 "app.no_scripts",
@@ -834,15 +1052,13 @@ impl DbDockApp {
             return;
         }
         // SQLite needs its file, servers need to run.
-        let ready = match id {
+        let ready = match engine {
             EngineId::Sqlite => self.status(id) == EngineStatus::Healthy,
             _ => self.status(id).is_up(),
         };
         if !ready {
-            self.toasts.info(tf(
-                "app.scripts_not_running",
-                &[("engine", &id.display_name())],
-            ));
+            self.toasts
+                .info(tf("app.scripts_not_running", &[("engine", &name)]));
             return;
         }
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -853,15 +1069,17 @@ impl DbDockApp {
         }
     }
 
-    /// Engines with a server that runs now; snapshots stop and restart it.
-    fn server_up(&self, id: EngineId) -> bool {
-        id != EngineId::Sqlite && self.status(id).is_up()
+    /// Databases with a server that runs now; snapshots stop and restart it.
+    fn server_up(&self, id: &str) -> bool {
+        self.db(id).is_some_and(|db| db.engine != EngineId::Sqlite) && self.status(id).is_up()
     }
 
-    fn save_snapshot(&mut self, id: EngineId) {
-        let settings = self.config.engine(id).clone();
-        let version = crate::docker::status::data_version(id, &self.containers, &settings.version);
-        let snapshot = match crate::snapshots::prepare(&self.paths, id, &version, false) {
+    fn save_snapshot(&mut self, id: &str) {
+        let Some(db) = self.db(id).cloned() else {
+            return;
+        };
+        let version = crate::docker::status::data_version(&db, &self.containers);
+        let snapshot = match crate::snapshots::prepare(&self.paths, &db, &version, false) {
             Ok(snapshot) => snapshot,
             Err(e) => {
                 self.toasts.error(tf(
@@ -877,8 +1095,7 @@ impl DbDockApp {
         let owner = ComposeContext::for_host(&self.paths).owner;
         let commands = crate::snapshots::save_commands(
             &self.paths,
-            id,
-            &settings,
+            &db,
             &snapshot,
             self.server_up(id),
             true,
@@ -888,23 +1105,29 @@ impl DbDockApp {
         self.refresh_snapshots();
     }
 
-    fn restore_snapshot(&mut self, id: EngineId, name: &str) {
-        let settings = self.config.engine(id).clone();
-        let Some(snapshot) = crate::snapshots::list(&self.paths, id)
+    /// The snapshot `name` of database `id`, if both exist.
+    fn find_snapshot(&self, id: &str, name: &str) -> Option<crate::snapshots::Snapshot> {
+        let db = self.db(id)?;
+        crate::snapshots::list(&self.paths, db)
             .into_iter()
             .find(|s| s.name == name)
-        else {
+    }
+
+    fn restore_snapshot(&mut self, id: &str, name: &str) {
+        let Some(db) = self.db(id).cloned() else {
+            return;
+        };
+        let Some(snapshot) = self.find_snapshot(id, name) else {
             self.refresh_snapshots();
             return;
         };
-        if !snapshot.complete || !snapshot.fits(id, &settings) {
+        if !snapshot.complete || !snapshot.fits(&db) {
             return;
         }
         let owner = ComposeContext::for_host(&self.paths).owner;
         let commands = crate::snapshots::restore_commands(
             &self.paths,
-            id,
-            &settings,
+            &db,
             &snapshot,
             self.server_up(id),
             owner,
@@ -912,11 +1135,8 @@ impl DbDockApp {
         self.start_planned(OpKind::RestoreSnapshot, id, commands);
     }
 
-    fn delete_snapshot(&mut self, id: EngineId, name: &str) {
-        if let Some(snapshot) = crate::snapshots::list(&self.paths, id)
-            .into_iter()
-            .find(|s| s.name == name)
-        {
+    fn delete_snapshot(&mut self, id: &str, name: &str) {
+        if let Some(snapshot) = self.find_snapshot(id, name) {
             if let Err(e) = crate::snapshots::delete(&snapshot) {
                 self.toasts.error(tf(
                     "app.delete_failed",
@@ -929,8 +1149,11 @@ impl DbDockApp {
     }
 
     /// Deletes all but the [`KEPT_SNAPSHOTS`] newest snapshots of `id`.
-    fn prune_snapshots(&mut self, id: EngineId) {
-        let list = crate::snapshots::list(&self.paths, id);
+    fn prune_snapshots(&mut self, id: &str) {
+        let Some(db) = self.db(id) else {
+            return;
+        };
+        let list = crate::snapshots::list(&self.paths, db);
         for snapshot in crate::snapshots::older_than(&list, KEPT_SNAPSHOTS) {
             if let Err(e) = crate::snapshots::delete(snapshot) {
                 self.toasts.error(tf(
@@ -945,20 +1168,21 @@ impl DbDockApp {
     }
 
     /// Asks where to save the snapshot and writes the zip in the background.
-    fn export_snapshot(&mut self, ctx: &egui::Context, id: EngineId, name: &str) {
+    fn export_snapshot(&mut self, ctx: &egui::Context, id: &str, name: &str) {
         if self.file_job.is_some() {
             return;
         }
-        let Some(snapshot) = crate::snapshots::list(&self.paths, id)
-            .into_iter()
-            .find(|s| s.name == name && s.complete)
-        else {
+        let Some(db) = self.db(id) else {
+            return;
+        };
+        let engine = db.engine;
+        let Some(snapshot) = self.find_snapshot(id, name).filter(|s| s.complete) else {
             self.refresh_snapshots();
             return;
         };
         let mut dialog = rfd::FileDialog::new()
             .set_title(t("snapshots.export_title"))
-            .set_file_name(crate::snapshots::export_file_name(id, &snapshot))
+            .set_file_name(crate::snapshots::export_file_name(db, &snapshot))
             .add_filter("ZIP", &["zip"]);
         if let Some(dir) = directories::UserDirs::new()
             .and_then(|d| d.download_dir().map(std::path::Path::to_path_buf))
@@ -969,7 +1193,7 @@ impl DbDockApp {
             return;
         };
         self.spawn_file_job(ctx, move || {
-            match crate::snapshots::export(&snapshot, id, &target) {
+            match crate::snapshots::export(&snapshot, engine, &target) {
                 Ok(()) => FileJob::Exported(target),
                 Err(e) => FileJob::Failed(tf(
                     "snapshots.export_failed",
@@ -979,11 +1203,14 @@ impl DbDockApp {
         });
     }
 
-    /// Asks for an exported snapshot and adds it to its database.
-    fn import_snapshot(&mut self, ctx: &egui::Context) {
+    /// Asks for an exported snapshot and adds it to database `id`.
+    fn import_snapshot(&mut self, ctx: &egui::Context, id: &str) {
         if self.file_job.is_some() {
             return;
         }
+        let Some(db) = self.db(id).cloned() else {
+            return;
+        };
         let Some(file) = rfd::FileDialog::new()
             .set_title(t("snapshots.import_title"))
             .add_filter("ZIP", &["zip"])
@@ -992,12 +1219,14 @@ impl DbDockApp {
             return;
         };
         let paths = self.paths.clone();
-        self.spawn_file_job(ctx, move || match crate::snapshots::import(&paths, &file) {
-            Ok((id, _)) => FileJob::Imported(id),
-            Err(e) => FileJob::Failed(tf(
-                "snapshots.import_failed",
-                &[("path", &file.display()), ("error", &e)],
-            )),
+        self.spawn_file_job(ctx, move || {
+            match crate::snapshots::import(&paths, &file, &db) {
+                Ok(_) => FileJob::Imported(db.id),
+                Err(e) => FileJob::Failed(tf(
+                    "snapshots.import_failed",
+                    &[("path", &file.display()), ("error", &e)],
+                )),
+            }
         });
     }
 
@@ -1022,17 +1251,9 @@ impl DbDockApp {
                     .success(tf("snapshots.exported", &[("path", &path.display())]));
             }
             FileJob::Imported(id) => {
+                let name = self.db_names(std::slice::from_ref(&id));
                 self.toasts
-                    .success(tf("snapshots.imported", &[("engine", &id.display_name())]));
-                // Show the database the snapshot belongs to.
-                if self
-                    .snapshots_window
-                    .as_ref()
-                    .is_some_and(|w| w.engine != id)
-                {
-                    self.snapshots_window =
-                        Some(crate::ui::snapshots::SnapshotsWindow::new(id, &self.paths));
-                }
+                    .success(tf("snapshots.imported", &[("engine", &name)]));
                 self.refresh_snapshots();
                 self.refresh_usage();
             }
@@ -1067,6 +1288,8 @@ impl eframe::App for DbDockApp {
         self.logs_window_ui(&ctx);
         self.snapshots_window_ui(&ctx, &mut actions);
         self.images_window_ui(&ctx, &mut actions);
+        self.add_database_ui(&ctx, &mut actions);
+        self.remove_database_ui(&ctx, &mut actions);
         self.reset_confirm_ui(&ctx, &mut actions);
         self.interbase_wizard_ui(&ctx, &mut actions);
         self.output_window_ui(&ctx);
@@ -1098,17 +1321,6 @@ fn load_config(paths: &AppPaths, toasts: &mut Toasts) -> AppConfig {
             AppConfig::default()
         }
     }
-}
-
-pub(crate) fn engine_names(engines: &[EngineId]) -> String {
-    if engines.is_empty() {
-        return t("app.all_databases").to_owned();
-    }
-    engines
-        .iter()
-        .map(|id| id.display_name())
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 /// Present-participle label of a running operation ("Starting").

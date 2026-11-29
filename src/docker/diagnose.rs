@@ -72,7 +72,8 @@ fn check_for(c: &ContainerState) -> Option<Check> {
         "restarting" => Some(Check::Logs),
         "exited" | "dead" if !NORMAL_EXIT.contains(&c.exit_code) => {
             // InterBase without a license exits on purpose; its card says so.
-            let license_exit = c.service == "interbase"
+            // Database ids start with the engine key (`interbase`, `interbase-2`).
+            let license_exit = c.service.starts_with("interbase")
                 && c.exit_code == crate::engines::interbase::LICENSE_MISSING_EXIT;
             (!license_exit).then_some(Check::Logs)
         }

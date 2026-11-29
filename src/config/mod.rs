@@ -2,17 +2,15 @@
 
 pub mod validate;
 
-use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
 use crate::engines::EngineId;
 
 /// Current schema version of `config.toml`.
-pub const CONFIG_VERSION: u32 = 1;
+pub const CONFIG_VERSION: u32 = 2;
 
 const FILE_HEADER: &str = "\
 # DBDock configuration.
@@ -103,6 +101,74 @@ impl EngineSettings {
     }
 }
 
+/// Identifier of a database: its compose service and the prefix of its
+/// volumes and folders. The first database of an engine is named after the
+/// engine (`postgres`), so data of DBDock 0.1 keeps working; more get a
+/// number (`postgres-2`).
+pub type DbId = String;
+
+/// One database the user set up: an engine with its own settings, data,
+/// scripts and snapshots.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Database {
+    pub id: DbId,
+    pub engine: EngineId,
+    /// Shown on the card, chosen by the user.
+    pub name: String,
+    #[serde(flatten)]
+    pub settings: EngineSettings,
+}
+
+impl Database {
+    /// The engine's factory defaults under `id` and `name`.
+    pub fn new(engine: EngineId, id: impl Into<DbId>, name: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            engine,
+            name: name.into(),
+            settings: engine.engine().default_settings(),
+        }
+    }
+
+    /// The first database of `engine`, as DBDock 0.1 had it.
+    pub fn first(engine: EngineId) -> Self {
+        Self::new(engine, engine.key(), engine.display_name())
+    }
+
+    /// Compose services of this database, the server first.
+    pub fn services(&self) -> Vec<String> {
+        self.engine
+            .engine()
+            .service_suffixes()
+            .iter()
+            .map(|suffix| format!("{}{suffix}", self.id))
+            .collect()
+    }
+
+    /// Name of the main (server) service.
+    pub fn service(&self) -> &str {
+        &self.id
+    }
+
+    /// Named volumes with the data (removed by "Reset data").
+    pub fn volumes(&self) -> Vec<String> {
+        self.suffixed(self.engine.engine().volume_suffixes())
+    }
+
+    /// Named volumes that survive "Reset data" (the InterBase license).
+    pub fn kept_volumes(&self) -> Vec<String> {
+        let kept = self.engine.engine().kept_volumes();
+        kept.iter().map(|v| (*v).to_owned()).collect()
+    }
+
+    fn suffixed(&self, suffixes: &[&str]) -> Vec<String> {
+        suffixes
+            .iter()
+            .map(|suffix| format!("{}-{suffix}", self.id))
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppConfig {
     pub config_version: u32,
@@ -120,7 +186,12 @@ pub struct AppConfig {
     /// Save a snapshot of the data before "Reset data".
     #[serde(default = "default_true")]
     pub snapshot_before_reset: bool,
-    pub engines: BTreeMap<EngineId, EngineSettings>,
+    /// Ids of removed databases. They are never given out again, so a new
+    /// database cannot pick up data or snapshots that were kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retired: Vec<DbId>,
+    /// In the order of the cards.
+    pub databases: Vec<Database>,
 }
 
 impl Default for AppConfig {
@@ -132,28 +203,86 @@ impl Default for AppConfig {
             interbase_licensed: false,
             check_updates: true,
             snapshot_before_reset: true,
-            engines: EngineId::ALL
-                .into_iter()
-                .map(|id| (id, id.engine().default_settings()))
-                .collect(),
+            retired: Vec::new(),
+            databases: EngineId::ALL.map(Database::first).to_vec(),
         }
     }
 }
 
 impl AppConfig {
-    /// Settings of `id`. Every engine is always present after loading.
-    /// Loading fills in every engine; should one be missing anyway (the map
-    /// is public), its factory defaults are returned.
-    pub fn engine(&self, id: EngineId) -> &EngineSettings {
-        self.engines
-            .get(&id)
-            .unwrap_or_else(|| factory_defaults(id))
+    pub fn database(&self, id: &str) -> Option<&Database> {
+        self.databases.iter().find(|db| db.id == id)
     }
 
+    pub fn database_mut(&mut self, id: &str) -> Option<&mut Database> {
+        self.databases.iter_mut().find(|db| db.id == id)
+    }
+
+    /// The first database of `engine`, if there is one.
+    pub fn first(&self, engine: EngineId) -> Option<&Database> {
+        self.of_engine(engine).next()
+    }
+
+    /// Settings of the first database of `id` (tests only).
+    #[cfg(test)]
+    pub fn engine(&self, id: EngineId) -> &EngineSettings {
+        &self.first(id).expect("database of the engine").settings
+    }
+
+    /// Settings of the first database of `id` (tests only).
+    #[cfg(test)]
     pub fn engine_mut(&mut self, id: EngineId) -> &mut EngineSettings {
-        self.engines
-            .entry(id)
-            .or_insert_with(|| id.engine().default_settings())
+        &mut self
+            .databases
+            .iter_mut()
+            .find(|db| db.engine == id)
+            .expect("database of the engine")
+            .settings
+    }
+
+    /// Databases of one engine, in card order.
+    pub fn of_engine(&self, engine: EngineId) -> impl Iterator<Item = &Database> + '_ {
+        self.databases.iter().filter(move |db| db.engine == engine)
+    }
+
+    /// True if one more database of `engine` may be added.
+    pub fn can_add(&self, engine: EngineId) -> bool {
+        engine
+            .engine()
+            .max_databases()
+            .is_none_or(|max| self.of_engine(engine).count() < max)
+    }
+
+    /// A new database of `engine` with a free id, a name and a free port.
+    pub fn new_database(&self, engine: EngineId) -> Database {
+        let taken = |id: &str| self.database(id).is_some() || self.retired.iter().any(|r| r == id);
+        let key = engine.key();
+        let (id, number) = if taken(key) {
+            let n = (2..).find(|n| !taken(&format!("{key}-{n}"))).unwrap_or(2);
+            (format!("{key}-{n}"), Some(n))
+        } else {
+            (key.to_owned(), None)
+        };
+        let name = match number {
+            Some(n) => format!("{} {n}", engine.display_name()),
+            None => engine.display_name().to_owned(),
+        };
+        let mut db = Database::new(engine, id, name);
+        if db.settings.port != 0 {
+            let used: Vec<u16> = self.databases.iter().map(|d| d.settings.port).collect();
+            while used.contains(&db.settings.port) && db.settings.port < u16::MAX {
+                db.settings.port += 1;
+            }
+        }
+        db
+    }
+
+    /// Removes a database from the list; its id is never used again.
+    pub fn remove_database(&mut self, id: &str) {
+        self.databases.retain(|db| db.id != id);
+        if !self.retired.iter().any(|r| r == id) {
+            self.retired.push(id.to_owned());
+        }
     }
 
     /// Parses a configuration file, migrating old schemas and filling in
@@ -161,20 +290,39 @@ impl AppConfig {
     pub fn from_toml(text: &str) -> Result<Self, ConfigError> {
         let mut table: toml::Table = toml::from_str(text)?;
         migrate(&mut table)?;
+        let databases = table.remove("databases");
 
         let mut merged = toml::Table::try_from(AppConfig::default())?;
+        merged.remove("databases");
         merge_known(&mut merged, table);
-        Ok(merged.try_into()?)
+        merged.insert("databases".into(), toml::Value::Array(Vec::new()));
+        let mut config: AppConfig = merged.try_into()?;
+        config.databases = parse_databases(databases);
+        Ok(config)
     }
 
     pub fn to_toml(&self) -> Result<String, ConfigError> {
         Ok(format!("{FILE_HEADER}{}", toml::to_string_pretty(self)?))
     }
 
-    /// Loads the configuration, returning defaults if the file does not exist.
+    /// Loads the configuration, returning defaults if the file does not
+    /// exist. A file of an older schema is first copied to
+    /// `config.toml.v<N>.bak`, so an older DBDock can still use it.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         match std::fs::read_to_string(path) {
-            Ok(text) => Self::from_toml(&text),
+            Ok(text) => {
+                let version = schema_version(&text);
+                if version < i64::from(CONFIG_VERSION) {
+                    let backup = path.with_extension(format!("toml.v{version}.bak"));
+                    if !backup.exists() {
+                        std::fs::copy(path, &backup).map_err(|source| ConfigError::Io {
+                            path: backup.clone(),
+                            source,
+                        })?;
+                    }
+                }
+                Self::from_toml(&text)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(source) => Err(ConfigError::Io {
                 path: path.to_owned(),
@@ -193,12 +341,66 @@ fn default_true() -> bool {
     true
 }
 
-/// Factory defaults of every engine, built once.
-fn factory_defaults(id: EngineId) -> &'static EngineSettings {
-    static DEFAULTS: OnceLock<[EngineSettings; EngineId::ALL.len()]> = OnceLock::new();
-    // `EngineId::ALL` lists the variants in declaration order, so the
-    // discriminant is the index.
-    &DEFAULTS.get_or_init(|| EngineId::ALL.map(|id| id.engine().default_settings()))[id as usize]
+/// `config_version` of a file (0 if missing or unreadable).
+fn schema_version(text: &str) -> i64 {
+    toml::from_str::<toml::Table>(text)
+        .ok()
+        .and_then(|t| t.get("config_version").and_then(toml::Value::as_integer))
+        .unwrap_or(0)
+}
+
+/// True if `id` can name compose services and volumes.
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 40
+        && id.starts_with(|c: char| c.is_ascii_lowercase())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// Reads the `[[databases]]` entries. Missing fields get the engine's
+/// defaults; entries of unknown engines and with invalid or repeated ids are
+/// dropped.
+fn parse_databases(value: Option<toml::Value>) -> Vec<Database> {
+    let Some(toml::Value::Array(entries)) = value else {
+        return Vec::new();
+    };
+    let mut databases: Vec<Database> = Vec::new();
+    for entry in entries {
+        let toml::Value::Table(entry) = entry else {
+            continue;
+        };
+        let Some(engine) = entry
+            .get("engine")
+            .and_then(toml::Value::as_str)
+            .and_then(EngineId::from_key)
+        else {
+            continue;
+        };
+        let Some(id) = entry.get("id").and_then(toml::Value::as_str) else {
+            continue;
+        };
+        if !valid_id(id) || databases.iter().any(|db| db.id == id) {
+            continue;
+        }
+        let id = id.to_owned();
+        let defaults = Database::new(engine, id.clone(), engine.display_name());
+        let Ok(mut table) = toml::Table::try_from(&defaults) else {
+            continue;
+        };
+        merge_known(&mut table, entry);
+        // Checked above; never taken from the entry as it is.
+        table.insert("id".into(), toml::Value::String(id));
+        table.insert(
+            "engine".into(),
+            toml::Value::String(engine.key().to_owned()),
+        );
+        if let Ok(db) = table.try_into::<Database>() {
+            databases.push(db);
+        }
+    }
+    databases
 }
 
 /// Writes `contents` to `path` via a temporary file in the same directory so
@@ -220,11 +422,38 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), ConfigError> {
 }
 
 /// Migration steps: entry `n` upgrades a version `n` table to version `n + 1`.
-const MIGRATIONS: [fn(&mut toml::Table); CONFIG_VERSION as usize] = [migrate_v0_to_v1];
+const MIGRATIONS: [fn(&mut toml::Table); CONFIG_VERSION as usize] =
+    [migrate_v0_to_v1, migrate_v1_to_v2];
 
 /// Version 0 is a file written before `config_version` existed. Its layout
 /// is identical to version 1.
 fn migrate_v0_to_v1(_table: &mut toml::Table) {}
+
+/// Version 1 had one database per engine under `[engines.<engine>]`. Each
+/// becomes a database whose id is the engine key, so its services, volumes
+/// and folders keep their names and the data stays where it is.
+fn migrate_v1_to_v2(table: &mut toml::Table) {
+    let mut engines = match table.remove("engines") {
+        Some(toml::Value::Table(engines)) => engines,
+        _ => toml::Table::new(),
+    };
+    let databases = EngineId::ALL
+        .into_iter()
+        .map(|id| {
+            let mut entry = match engines.remove(id.key()) {
+                Some(toml::Value::Table(entry)) => entry,
+                _ => toml::Table::new(),
+            };
+            entry.insert("id".into(), toml::Value::String(id.key().into()));
+            entry.insert("engine".into(), toml::Value::String(id.key().into()));
+            entry
+                .entry("name")
+                .or_insert_with(|| toml::Value::String(id.display_name().into()));
+            toml::Value::Table(entry)
+        })
+        .collect();
+    table.insert("databases".into(), toml::Value::Array(databases));
+}
 
 /// Upgrades an older configuration table to [`CONFIG_VERSION`] in place.
 fn migrate(table: &mut toml::Table) -> Result<(), ConfigError> {
@@ -246,9 +475,13 @@ fn migrate(table: &mut toml::Table) -> Result<(), ConfigError> {
     Ok(())
 }
 
+/// Keys left out of a file when they hold their default, so they are not in
+/// the defaults table either.
+const OPTIONAL_KEYS: [&str; 2] = ["language", "retired"];
+
 /// Recursively overlays `overlay` onto `base`, keeping only keys that exist
-/// in `base` (unknown engines and fields from newer/older versions are
-/// dropped). `language` is optional and therefore always accepted.
+/// in `base` (unknown fields from newer or older versions are dropped), plus
+/// [`OPTIONAL_KEYS`].
 fn merge_known(base: &mut toml::Table, overlay: toml::Table) {
     for (key, value) in overlay {
         match (base.get_mut(&key), value) {
@@ -258,7 +491,7 @@ fn merge_known(base: &mut toml::Table, overlay: toml::Table) {
                     *slot = value;
                 }
             }
-            (None, value) if key == "language" => {
+            (None, value) if OPTIONAL_KEYS.contains(&key.as_str()) => {
                 base.insert(key, value);
             }
             (None, _) => {}
@@ -279,12 +512,141 @@ mod tests {
     }
 
     #[test]
-    fn missing_engine_falls_back_to_defaults() {
+    fn version_one_becomes_one_database_per_engine() {
+        let text = r#"
+            config_version = 1
+            check_updates = false
+            [engines.postgres]
+            enabled = false
+            version = "16"
+            port = 6543
+            password = "secret"
+            [engines.sqlite]
+            database = "shop.db"
+        "#;
+        let config = AppConfig::from_toml(text).unwrap();
+        assert_eq!(config.config_version, CONFIG_VERSION);
+        assert!(!config.check_updates);
+        let ids: Vec<&str> = config.databases.iter().map(|db| db.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "postgres",
+                "mariadb",
+                "mysql",
+                "mssql",
+                "firebird",
+                "interbase",
+                "sqlite"
+            ]
+        );
+        // Same names as before: services, volumes and folders keep working.
+        let pg = config.database("postgres").unwrap();
+        assert_eq!(pg.engine, EngineId::Postgres);
+        assert_eq!(pg.name, "PostgreSQL");
+        assert!(!pg.settings.enabled);
+        assert_eq!(pg.settings.version, "16");
+        assert_eq!(pg.settings.port, 6543);
+        assert_eq!(pg.settings.password, "secret");
+        assert_eq!(pg.settings.user, "tester");
+        assert_eq!(pg.volumes(), ["postgres-data"]);
+        assert_eq!(config.engine(EngineId::Sqlite).database, "shop.db");
+        assert_eq!(
+            config.database("mssql").unwrap().services(),
+            ["mssql", "mssql-init"]
+        );
+        assert_eq!(
+            config.database("interbase").unwrap().kept_volumes(),
+            ["interbase-license"]
+        );
+        // And it is written in the new shape.
+        let saved = config.to_toml().unwrap();
+        assert!(saved.contains("[[databases]]"));
+        assert!(!saved.contains("[engines"));
+        assert_eq!(AppConfig::from_toml(&saved).unwrap(), config);
+    }
+
+    #[test]
+    fn loading_an_old_file_keeps_a_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let old = "config_version = 1\n[engines.mysql]\nport = 3310\n";
+        std::fs::write(&path, old).unwrap();
+        let config = AppConfig::load(&path).unwrap();
+        assert_eq!(config.engine(EngineId::MySql).port, 3310);
+        let backup = dir.path().join("config.toml.v1.bak");
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), old);
+        // A current file needs no backup.
+        let current = dir.path().join("current.toml");
+        config.save(&current).unwrap();
+        AppConfig::load(&current).unwrap();
+        assert!(!dir.path().join("current.toml.v2.bak").exists());
+    }
+
+    #[test]
+    fn databases_get_free_ids_names_and_ports() {
         let mut config = AppConfig::default();
-        config.engines.clear();
-        for id in EngineId::ALL {
-            assert_eq!(config.engine(id), &id.engine().default_settings());
-        }
+        let second = config.new_database(EngineId::Postgres);
+        assert_eq!(second.id, "postgres-2");
+        assert_eq!(second.name, "PostgreSQL 2");
+        assert_eq!(second.settings.port, 5433);
+        assert_eq!(second.volumes(), ["postgres-2-data"]);
+        config.databases.push(second);
+        let third = config.new_database(EngineId::Postgres);
+        assert_eq!(
+            (third.id.as_str(), third.settings.port),
+            ("postgres-3", 5434)
+        );
+
+        // A removed id is never given out again.
+        config.remove_database("postgres-2");
+        assert_eq!(config.retired, ["postgres-2"]);
+        assert_eq!(config.new_database(EngineId::Postgres).id, "postgres-3");
+        config.remove_database("postgres");
+        assert_eq!(config.new_database(EngineId::Postgres).id, "postgres-3");
+
+        // SQLite has no port; InterBase only one database.
+        assert_eq!(config.new_database(EngineId::Sqlite).settings.port, 0);
+        assert!(config.can_add(EngineId::Postgres));
+        assert!(!config.can_add(EngineId::InterBase));
+        config.remove_database("interbase");
+        assert!(config.can_add(EngineId::InterBase));
+        assert_eq!(config.new_database(EngineId::InterBase).id, "interbase-2");
+
+        let text = config.to_toml().unwrap();
+        assert_eq!(AppConfig::from_toml(&text).unwrap(), config);
+    }
+
+    #[test]
+    fn broken_database_entries_are_dropped() {
+        let text = r#"
+            config_version = 2
+            [[databases]]
+            id = "postgres-7"
+            engine = "postgres"
+            name = "Shop"
+            port = 7777
+            [[databases]]
+            id = "postgres-7"
+            engine = "postgres"
+            [[databases]]
+            id = "x"
+            engine = "oracle"
+            [[databases]]
+            id = "Bad Id"
+            engine = "mysql"
+            [[databases]]
+            engine = "mysql"
+        "#;
+        let config = AppConfig::from_toml(text).unwrap();
+        assert_eq!(config.databases.len(), 1);
+        let db = &config.databases[0];
+        assert_eq!((db.id.as_str(), db.name.as_str()), ("postgres-7", "Shop"));
+        assert_eq!(db.settings.port, 7777);
+        assert_eq!(db.settings.version, "17");
+        // No databases at all is allowed.
+        let empty = AppConfig::from_toml("config_version = 2\ndatabases = []").unwrap();
+        assert!(empty.databases.is_empty());
     }
     #[test]
     fn every_engine_has_settings() {

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 pub use yaml::Yaml;
 
-use crate::config::{write_atomic, AppConfig, ConfigError, EngineSettings};
+use crate::config::{write_atomic, AppConfig, ConfigError, Database, EngineSettings};
 use crate::engines::EngineId;
 use crate::paths::AppPaths;
 
@@ -55,18 +55,16 @@ fn host_owner(_dir: &Path) -> Option<(u32, u32)> {
     None
 }
 
-/// Builds the compose document for all enabled engines.
+/// Builds the compose document for all enabled databases.
 pub fn generate(config: &AppConfig, ctx: &ComposeContext<'_>) -> String {
     let mut services = Yaml::map();
     let mut volumes = Yaml::map();
-    for id in enabled(config) {
-        let engine = id.engine();
-        let settings = config.engine(id);
-        for (name, service) in engine.services(settings, ctx) {
+    for db in enabled(config) {
+        for (name, service) in db.engine.engine().services(db, ctx) {
             services.insert(name, service);
         }
-        for volume in engine.volumes().iter().chain(engine.kept_volumes()) {
-            volumes.insert(*volume, Yaml::map());
+        for volume in db.volumes().into_iter().chain(db.kept_volumes()) {
+            volumes.insert(volume, Yaml::map());
         }
     }
 
@@ -81,12 +79,7 @@ pub fn generate(config: &AppConfig, ctx: &ComposeContext<'_>) -> String {
 /// creates the SQLite folder. Returns the path of the compose file.
 pub fn write_files(config: &AppConfig, ctx: &ComposeContext<'_>) -> Result<PathBuf, ConfigError> {
     let paths = ctx.paths;
-    let sqlite_dir = paths.sqlite_dir();
-    std::fs::create_dir_all(&sqlite_dir).map_err(|source| ConfigError::Io {
-        path: sqlite_dir,
-        source,
-    })?;
-    // Seeds are written for every engine (also disabled ones) so a bind mount
+    // Seeds are written for every engine (also unused ones) so a bind mount
     // never points at a missing file, which Docker would turn into a folder.
     for id in EngineId::ALL {
         let engine = id.engine();
@@ -96,11 +89,17 @@ pub fn write_files(config: &AppConfig, ctx: &ComposeContext<'_>) -> Result<PathB
         for (name, contents) in engine.helper_files() {
             write_atomic(&paths.seed_dir().join(name), contents.as_bytes())?;
         }
+    }
+    for db in &config.databases {
+        let engine = db.engine.engine();
+        if db.engine == EngineId::Sqlite {
+            create_dir(&paths.sqlite_dir(&db.id))?;
+        }
         if engine.custom_scripts() {
-            create_dir(&paths.scripts_dir(id))?;
+            create_dir(&paths.scripts_dir(&db.id))?;
         }
         if engine.uses_initdb_dir() {
-            fill_init_dir(paths, id, config.engine(id).seed)?;
+            fill_init_dir(paths, db)?;
         }
     }
     let compose = paths.compose_file();
@@ -115,8 +114,9 @@ fn create_dir(dir: &Path) -> Result<(), ConfigError> {
     })
 }
 
-/// The user's `.sql` files for `id`, sorted by name (the order they run in).
-pub fn user_scripts(paths: &AppPaths, id: EngineId) -> Vec<PathBuf> {
+/// The user's `.sql` files of database `id`, sorted by name (the order they
+/// run in).
+pub fn user_scripts(paths: &AppPaths, id: &str) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(paths.scripts_dir(id)) else {
         return Vec::new();
     };
@@ -137,8 +137,8 @@ pub fn user_scripts(paths: &AppPaths, id: EngineId) -> Vec<PathBuf> {
 /// Rebuilds the folder mounted at `/docker-entrypoint-initdb.d`: the seed
 /// (`10-dbdock-seed.sql`) followed by copies of the user's scripts
 /// (`20-<name>`). The image runs them only when its data is created.
-fn fill_init_dir(paths: &AppPaths, id: EngineId, seed: bool) -> Result<(), ConfigError> {
-    let dir = paths.init_dir(id);
+fn fill_init_dir(paths: &AppPaths, db: &Database) -> Result<(), ConfigError> {
+    let dir = paths.init_dir(&db.id);
     let io = |source| ConfigError::Io {
         path: dir.clone(),
         source,
@@ -150,12 +150,12 @@ fn fill_init_dir(paths: &AppPaths, id: EngineId, seed: bool) -> Result<(), Confi
             std::fs::remove_file(&path).map_err(io)?;
         }
     }
-    if seed {
-        if let Some(sql) = id.engine().seed_sql() {
+    if db.settings.seed {
+        if let Some(sql) = db.engine.engine().seed_sql() {
             write_atomic(&dir.join("10-dbdock-seed.sql"), sql.as_bytes())?;
         }
     }
-    for script in user_scripts(paths, id) {
+    for script in user_scripts(paths, &db.id) {
         let Some(name) = script.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
@@ -164,11 +164,9 @@ fn fill_init_dir(paths: &AppPaths, id: EngineId, seed: bool) -> Result<(), Confi
     Ok(())
 }
 
-/// Enabled engines in display order.
-pub fn enabled(config: &AppConfig) -> impl Iterator<Item = EngineId> + '_ {
-    EngineId::ALL
-        .into_iter()
-        .filter(|&id| config.engine(id).enabled)
+/// Enabled databases in card order.
+pub fn enabled(config: &AppConfig) -> impl Iterator<Item = &Database> + '_ {
+    config.databases.iter().filter(|db| db.settings.enabled)
 }
 
 // ---------------------------------------------------------------------------
@@ -322,7 +320,7 @@ mod tests {
         };
         let compose = write_files(&AppConfig::default(), &ctx).unwrap();
         assert!(compose.is_file());
-        assert!(paths.sqlite_dir().is_dir());
+        assert!(paths.sqlite_dir("sqlite").is_dir());
         for id in EngineId::ALL {
             assert_eq!(
                 paths.seed_file(id).is_file(),
@@ -333,7 +331,7 @@ mod tests {
         assert!(paths.seed_dir().join("mssql-init.sql").is_file());
         for id in EngineId::ALL {
             assert_eq!(
-                paths.scripts_dir(id).is_dir(),
+                paths.scripts_dir(id.key()).is_dir(),
                 id.engine().custom_scripts(),
                 "{id:?}"
             );
@@ -349,7 +347,7 @@ mod tests {
             owner: None,
         };
         let id = EngineId::Postgres;
-        let scripts = paths.scripts_dir(id);
+        let scripts = paths.scripts_dir(id.key());
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(scripts.join("02_data.sql"), "INSERT;").unwrap();
         std::fs::write(scripts.join("01_schema.SQL"), "CREATE;").unwrap();
@@ -365,7 +363,7 @@ mod tests {
             names.sort();
             names
         };
-        let init = paths.init_dir(id);
+        let init = paths.init_dir(id.key());
         assert_eq!(
             listing(&init),
             ["10-dbdock-seed.sql", "20-01_schema.SQL", "20-02_data.sql"]
@@ -381,13 +379,47 @@ mod tests {
         write_files(&config, &ctx).unwrap();
         assert_eq!(listing(&init), ["20-01_schema.SQL"]);
         assert_eq!(
-            user_scripts(&paths, id)
+            user_scripts(&paths, id.key())
                 .iter()
                 .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
                 .collect::<Vec<_>>(),
             ["01_schema.SQL"]
         );
         // Engines without an initdb folder get none.
-        assert!(!paths.init_dir(EngineId::MsSql).exists());
+        assert!(!paths.init_dir("mssql").exists());
+    }
+
+    #[test]
+    fn a_second_database_gets_its_own_services_volumes_and_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        let ctx = ComposeContext {
+            paths: &paths,
+            owner: None,
+        };
+        let mut config = AppConfig::default();
+        for engine in [EngineId::Postgres, EngineId::MsSql, EngineId::Sqlite] {
+            let db = config.new_database(engine);
+            config.databases.push(db);
+        }
+        let doc = generate(&config, &ctx);
+        for name in [
+            "  postgres-2:",
+            "  mssql-2:",
+            "  mssql-2-init:",
+            "  sqlite-2:",
+            "  postgres-2-data:",
+            "  mssql-2-data:",
+            "127.0.0.1:5433:5432",
+            "127.0.0.1:1434:1433",
+        ] {
+            assert!(doc.contains(name), "{name}");
+        }
+        // The init container of the second server talks to that server.
+        assert!(doc.contains("-S mssql-2 "));
+        write_files(&config, &ctx).unwrap();
+        assert!(paths.init_dir("postgres-2").is_dir());
+        assert!(paths.scripts_dir("mssql-2").is_dir());
+        assert!(paths.sqlite_dir("sqlite-2").is_dir());
     }
 }

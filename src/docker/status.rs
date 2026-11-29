@@ -2,6 +2,7 @@
 
 use serde::Deserialize;
 
+use crate::config::Database;
 use crate::engines::EngineId;
 
 /// One container as reported by `docker compose ps -a --format json`.
@@ -78,13 +79,13 @@ impl EngineStatus {
     }
 }
 
-/// Why engine `id` does not work, from the first of its containers with a
+/// Why database `db` does not work, from the first of its containers with a
 /// diagnosis (the server, then helpers such as `mssql-init`).
-pub fn engine_diagnosis(
-    id: EngineId,
-    containers: &[ContainerState],
-) -> Option<&super::diagnose::Diagnosis> {
-    id.engine().start_services().iter().find_map(|service| {
+pub fn engine_diagnosis<'c>(
+    db: &Database,
+    containers: &'c [ContainerState],
+) -> Option<&'c super::diagnose::Diagnosis> {
+    db.services().iter().find_map(|service| {
         containers
             .iter()
             .find(|c| c.service == *service)
@@ -92,20 +93,19 @@ pub fn engine_diagnosis(
     })
 }
 
-/// Version the existing data of `id` belongs to: the image tag of its server
+/// Version the existing data of `db` belongs to: the image tag of its server
 /// container (which may still be the old one after the version was changed
-/// in the settings), `fallback` without a container, and empty (unknown) if
-/// the data does not fit the image that tried to open it.
-pub fn data_version(id: EngineId, containers: &[ContainerState], fallback: &str) -> String {
-    if engine_diagnosis(id, containers).is_some_and(|d| d.incompatible_data) {
+/// in the settings), the configured version without a container, and empty
+/// (unknown) if the data does not fit the image that tried to open it.
+pub fn data_version(db: &Database, containers: &[ContainerState]) -> String {
+    if engine_diagnosis(db, containers).is_some_and(|d| d.incompatible_data) {
         return String::new();
     }
-    let service = id.engine().start_services().first().copied();
     containers
         .iter()
-        .find(|c| Some(c.service.as_str()) == service)
+        .find(|c| c.service == db.service())
         .and_then(|c| image_tag(&c.image))
-        .unwrap_or(fallback)
+        .unwrap_or(&db.settings.version)
         .to_owned()
 }
 
@@ -118,17 +118,18 @@ fn image_tag(image: &str) -> Option<&str> {
         .filter(|t| !t.is_empty())
 }
 
-/// Status of `id`, derived from all containers of the project.
+/// Status of `db`, derived from all containers of the project.
 /// `sqlite_file_exists` tells whether the SQLite database file is present.
 pub fn engine_status(
-    id: EngineId,
+    db: &Database,
     containers: &[ContainerState],
     sqlite_file_exists: bool,
 ) -> EngineStatus {
     let find = |service: &str| containers.iter().find(|c| c.service == service);
+    let services = db.services();
 
-    if id == EngineId::Sqlite {
-        return match find(id.key()) {
+    if db.engine == EngineId::Sqlite {
+        return match find(db.service()) {
             Some(c) if c.state == "running" => EngineStatus::Starting,
             _ if sqlite_file_exists => EngineStatus::Healthy,
             Some(c) if c.exit_code != 0 => EngineStatus::Error,
@@ -136,12 +137,12 @@ pub fn engine_status(
         };
     }
 
-    let Some(main) = find(id.key()) else {
+    let Some(main) = find(db.service()) else {
         return EngineStatus::NotCreated;
     };
     let status = container_status(main);
 
-    if id == EngineId::InterBase
+    if db.engine == EngineId::InterBase
         && status == EngineStatus::Stopped
         && main.exit_code == crate::engines::interbase::LICENSE_MISSING_EXIT
     {
@@ -150,8 +151,8 @@ pub fn engine_status(
 
     // SQL Server is usable only after the init container created the
     // database and the user.
-    if id == EngineId::MsSql && status == EngineStatus::Healthy {
-        return match find("mssql-init") {
+    if db.engine == EngineId::MsSql && status == EngineStatus::Healthy {
+        return match services.get(1).and_then(|init| find(init)) {
             Some(init) if init.state == "running" || init.state == "created" => {
                 EngineStatus::Starting
             }
@@ -184,6 +185,10 @@ fn container_status(c: &ContainerState) -> EngineStatus {
 mod tests {
     use super::*;
 
+    fn first(id: EngineId) -> Database {
+        Database::first(id)
+    }
+
     fn c(service: &str, state: &str, health: &str, exit_code: i64) -> ContainerState {
         ContainerState {
             service: service.into(),
@@ -207,13 +212,16 @@ mod tests {
 
         let mut old = c("postgres", "running", "healthy", 0);
         old.image = "postgres:16".into();
-        assert_eq!(data_version(EngineId::Postgres, &[old.clone()], "17"), "16");
-        assert_eq!(data_version(EngineId::Postgres, &[], "17"), "17");
+        assert_eq!(
+            data_version(&first(EngineId::Postgres), &[old.clone()]),
+            "16"
+        );
+        assert_eq!(data_version(&first(EngineId::Postgres), &[]), "17");
         old.diagnosis = Some(super::super::diagnose::Diagnosis {
             text: "incompatible".into(),
             incompatible_data: true,
         });
-        assert_eq!(data_version(EngineId::Postgres, &[old], "17"), "");
+        assert_eq!(data_version(&first(EngineId::Postgres), &[old]), "");
     }
 
     #[test]
@@ -243,7 +251,7 @@ mod tests {
     #[test]
     fn server_states() {
         let id = EngineId::Postgres;
-        let status = |containers: &[ContainerState]| engine_status(id, containers, false);
+        let status = |containers: &[ContainerState]| engine_status(&first(id), containers, false);
         assert_eq!(status(&[]), EngineStatus::NotCreated);
         assert_eq!(
             status(&[c("mysql", "running", "healthy", 0)]),
@@ -285,7 +293,7 @@ mod tests {
         let status = |init: Option<ContainerState>| {
             let mut all = vec![server.clone()];
             all.extend(init);
-            engine_status(EngineId::MsSql, &all, false)
+            engine_status(&first(EngineId::MsSql), &all, false)
         };
         assert_eq!(status(None), EngineStatus::Starting);
         assert_eq!(
@@ -302,7 +310,7 @@ mod tests {
         );
         assert_eq!(
             engine_status(
-                EngineId::MsSql,
+                &first(EngineId::MsSql),
                 &[c("mssql", "running", "starting", 0)],
                 false
             ),
@@ -315,21 +323,25 @@ mod tests {
         let id = EngineId::InterBase;
         let exit = crate::engines::interbase::LICENSE_MISSING_EXIT;
         assert_eq!(
-            engine_status(id, &[c("interbase", "exited", "", exit)], false),
+            engine_status(&first(id), &[c("interbase", "exited", "", exit)], false),
             EngineStatus::LicenseRequired
         );
         assert_eq!(
-            engine_status(id, &[c("interbase", "exited", "", 137)], false),
+            engine_status(&first(id), &[c("interbase", "exited", "", 137)], false),
             EngineStatus::Stopped
         );
         assert_eq!(
-            engine_status(id, &[c("interbase", "running", "healthy", 0)], false),
+            engine_status(
+                &first(id),
+                &[c("interbase", "running", "healthy", 0)],
+                false
+            ),
             EngineStatus::Healthy
         );
         // Another engine exiting with the same code is just stopped.
         assert_eq!(
             engine_status(
-                EngineId::Postgres,
+                &first(EngineId::Postgres),
                 &[c("postgres", "exited", "", exit)],
                 false
             ),
@@ -338,20 +350,41 @@ mod tests {
     }
 
     #[test]
+    fn a_second_database_has_its_own_containers() {
+        let second = Database::new(EngineId::MsSql, "mssql-2", "Shop");
+        let first_running = [
+            c("mssql", "running", "healthy", 0),
+            c("mssql-init", "exited", "", 0),
+        ];
+        assert_eq!(
+            engine_status(&second, &first_running, false),
+            EngineStatus::NotCreated
+        );
+        let both = [
+            c("mssql-2", "running", "healthy", 0),
+            c("mssql-2-init", "exited", "", 0),
+        ];
+        assert_eq!(engine_status(&second, &both, false), EngineStatus::Healthy);
+    }
+
+    #[test]
     fn sqlite_depends_on_the_file() {
         let id = EngineId::Sqlite;
-        assert_eq!(engine_status(id, &[], false), EngineStatus::NotCreated);
-        assert_eq!(engine_status(id, &[], true), EngineStatus::Healthy);
         assert_eq!(
-            engine_status(id, &[c("sqlite", "running", "", 0)], false),
+            engine_status(&first(id), &[], false),
+            EngineStatus::NotCreated
+        );
+        assert_eq!(engine_status(&first(id), &[], true), EngineStatus::Healthy);
+        assert_eq!(
+            engine_status(&first(id), &[c("sqlite", "running", "", 0)], false),
             EngineStatus::Starting
         );
         assert_eq!(
-            engine_status(id, &[c("sqlite", "exited", "", 1)], false),
+            engine_status(&first(id), &[c("sqlite", "exited", "", 1)], false),
             EngineStatus::Error
         );
         assert_eq!(
-            engine_status(id, &[c("sqlite", "exited", "", 0)], true),
+            engine_status(&first(id), &[c("sqlite", "exited", "", 0)], true),
             EngineStatus::Healthy
         );
     }

@@ -26,8 +26,8 @@ pub struct ImageInfo {
     /// Bytes as Docker reports them (layers shared between versions count
     /// once per image).
     pub size: u64,
-    /// The version currently set for the engine in DBDock.
-    pub configured: bool,
+    /// Names of the databases set to this version.
+    pub used_by: Vec<String>,
     /// Containers (of any project) that use the image; `None` if Docker did
     /// not say.
     pub containers: Option<u32>,
@@ -36,7 +36,7 @@ pub struct ImageInfo {
 impl ImageInfo {
     /// Neither configured in DBDock nor used by a container.
     pub fn unused(&self) -> bool {
-        !self.configured && self.containers.is_none_or(|n| n == 0)
+        self.used_by.is_empty() && self.containers.is_none_or(|n| n == 0)
     }
 }
 
@@ -95,7 +95,11 @@ fn parse(output: &str, config: &AppConfig) -> Vec<ImageInfo> {
             Some(ImageInfo {
                 engine,
                 reference: format!("{}:{}", row.repository, row.tag),
-                configured: config.engine(engine).version.trim() == row.tag,
+                used_by: config
+                    .of_engine(engine)
+                    .filter(|db| db.settings.version.trim() == row.tag)
+                    .map(|db| db.name.clone())
+                    .collect(),
                 size: parse_size(&row.size).unwrap_or_default(),
                 containers: row.containers.trim().parse().ok(),
                 tag: row.tag,
@@ -148,7 +152,7 @@ mod tests {
 {"Containers":"0","Repository":"nginx","Size":"190MB","Tag":"latest"}
 {"Containers":"0","Repository":"postgres","Size":"600MB","Tag":"<none>"}"#;
         let mut config = AppConfig::default();
-        config.engine_mut(EngineId::Postgres).version = "18".into();
+        config.databases[0].settings.version = "18".into();
         let images = parse(output, &config);
         let refs: Vec<&str> = images.iter().map(|i| i.reference.as_str()).collect();
         assert_eq!(

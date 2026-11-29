@@ -12,25 +12,33 @@ use crate::i18n::t;
 pub const LICENSE_URL: &str = "https://www.embarcadero.com/products/interbase/start-for-free";
 
 impl DbDockApp {
+    /// The InterBase database (there is at most one).
+    fn interbase(&self) -> Option<&crate::config::Database> {
+        self.config.first(EngineId::InterBase)
+    }
+
     /// Command that runs the container interactively so the license manager
     /// can ask for the serial number.
     pub(crate) fn interbase_register_command(&self) -> String {
+        let service = self.interbase().map_or("interbase", |db| db.service());
         display_command(&compose_args(
             &self.paths.compose_file(),
             // The service command exits without a license, so the license
             // manager is started explicitly.
-            &["run", "--rm", "interbase", LICENSE_MANAGER, "-i", "Console"],
+            &["run", "--rm", service, LICENSE_MANAGER, "-i", "Console"],
         ))
     }
 
     /// Command that opens `isql` inside the running container.
     pub(crate) fn interbase_isql_command(&self) -> String {
-        let password = &self.config.engine(EngineId::InterBase).admin_password;
+        let db = self.interbase();
+        let password = db.map_or("", |db| db.settings.admin_password.as_str());
+        let service = db.map_or("interbase", |db| db.service());
         display_command(&compose_args(
             &self.paths.compose_file(),
             &[
                 "exec",
-                "interbase",
+                service,
                 ISQL,
                 "-user",
                 "SYSDBA",
@@ -44,12 +52,13 @@ impl DbDockApp {
         if !self.interbase_wizard {
             return;
         }
+        let Some(settings) = self.interbase().map(|db| db.settings.clone()) else {
+            self.interbase_wizard = false;
+            return;
+        };
         let register = self.interbase_register_command();
         let isql = self.interbase_isql_command();
-        let create = format!(
-            "CREATE DATABASE '{}';",
-            database_path(self.config.engine(EngineId::InterBase))
-        );
+        let create = format!("CREATE DATABASE '{}';", database_path(&settings));
         let mut open = true;
         egui::Window::new(t("interbase.title"))
             .id(egui::Id::unique("interbase-wizard"))

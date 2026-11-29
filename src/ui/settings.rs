@@ -1,19 +1,23 @@
-//! Settings window of one engine.
+//! Settings window of one database.
 
 use egui::RichText;
 
 use super::theme::{ERROR_COLOR, WARNING_COLOR};
 use crate::config::validate::{self, Issue, Problem, Severity};
-use crate::config::{AppConfig, EngineSettings};
+use crate::config::{AppConfig, Database, DbId, EngineSettings};
 use crate::docker::status::EngineStatus;
 use crate::engines::{EngineId, Field};
 use crate::i18n::{t, tf};
 
-/// Unsaved edits of one engine.
+/// Unsaved edits of one database.
 pub struct SettingsDraft {
+    pub db: DbId,
     pub engine: EngineId,
+    /// Name shown on the card.
+    pub name: String,
     pub settings: EngineSettings,
-    /// Settings as they were when the window opened.
+    /// Name and settings as they were when the window opened.
+    original_name: String,
     original: EngineSettings,
     port_text: String,
     show_password: bool,
@@ -36,12 +40,15 @@ pub enum SettingsOutcome {
 }
 
 impl SettingsDraft {
-    pub fn new(engine: EngineId, settings: &EngineSettings) -> Self {
+    pub fn new(db: &Database) -> Self {
         Self {
-            engine,
-            settings: settings.clone(),
-            original: settings.clone(),
-            port_text: settings.port.to_string(),
+            db: db.id.clone(),
+            engine: db.engine,
+            name: db.name.clone(),
+            settings: db.settings.clone(),
+            original_name: db.name.clone(),
+            original: db.settings.clone(),
+            port_text: db.settings.port.to_string(),
             show_password: false,
             show_admin_password: false,
             port_probe: None,
@@ -75,9 +82,14 @@ impl SettingsDraft {
         let id = self.engine;
         let engine = id.engine();
         let free = self.port_free(status);
-        let issues = validate::validate_engine(config, id, &self.settings, |_| free);
+        let db = config
+            .database(&self.db)
+            .cloned()
+            .unwrap_or_else(|| Database::new(id, self.db.clone(), self.name.clone()));
+        let issues = validate::validate_engine(config, &db, &self.settings, |_| free);
         let has_errors = issues.iter().any(|i| i.severity() == Severity::Error);
-        let changed = self.settings != self.original;
+        let name_changed = self.name.trim() != self.original_name;
+        let changed = self.settings != self.original || name_changed;
         let credentials_changed = self.settings.credentials_differ(&self.original);
         // Existing data may not open in another version (always so for a
         // different PostgreSQL major or a downgrade). SQLite keeps a plain
@@ -87,8 +99,8 @@ impl SettingsDraft {
 
         let mut outcome = SettingsOutcome::Open;
         let mut open = true;
-        egui::Window::new(tf("settings.title", &[("engine", &id.display_name())]))
-            .id(egui::Id::unique(("settings", id.key())))
+        egui::Window::new(tf("settings.title", &[("engine", &self.original_name)]))
+            .id(egui::Id::unique(("settings", self.db.as_str())))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -99,6 +111,23 @@ impl SettingsDraft {
                     .num_columns(2)
                     .spacing([12.0, 8.0])
                     .show(ui, |ui| {
+                        ui.label(t("settings.field.name"));
+                        ui.vertical(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.name)
+                                    .hint_text(id.display_name())
+                                    .desired_width(220.0),
+                            );
+                            ui.label(
+                                RichText::new(tf(
+                                    "settings.engine_id",
+                                    &[("engine", &id.display_name()), ("id", &self.db)],
+                                ))
+                                .weak()
+                                .small(),
+                            );
+                        });
+                        ui.end_row();
                         for &field in engine.fields() {
                             self.field_row(ui, field, &issues);
                         }
@@ -119,9 +148,11 @@ impl SettingsDraft {
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
                     if ui.button(t("settings.restore_defaults")).clicked() {
-                        let enabled = self.settings.enabled;
+                        // The port stays: another database may use the default.
+                        let (enabled, port) = (self.settings.enabled, self.settings.port);
                         self.settings = engine.default_settings();
                         self.settings.enabled = enabled;
+                        self.settings.port = port;
                         self.port_text = self.settings.port.to_string();
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -304,12 +335,10 @@ fn field_label(id: EngineId, field: Field) -> String {
 
 /// Human readable description of a validation issue.
 pub fn issue_text(issue: &Issue) -> String {
-    match issue.problem {
+    match &issue.problem {
         Problem::Empty => t("issue.empty").into(),
         Problem::InvalidPort => t("issue.invalid_port").into(),
-        Problem::PortConflict(other) => {
-            tf("issue.port_conflict", &[("engine", &other.display_name())])
-        }
+        Problem::PortConflict(other) => tf("issue.port_conflict", &[("engine", other)]),
         Problem::PortInUse => t("issue.port_in_use").into(),
         Problem::WeakMssqlPassword => t("issue.weak_mssql_password").into(),
         Problem::UnsupportedCharacters => t("issue.unsupported_characters").into(),

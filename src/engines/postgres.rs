@@ -1,6 +1,6 @@
 use super::{defaults, url, ConnectionInfo, Engine, EngineId, Field, HOST};
 use crate::compose::{self, ComposeContext, Yaml};
-use crate::config::EngineSettings;
+use crate::config::{Database, EngineSettings};
 use crate::paths::AppPaths;
 
 pub struct Postgres;
@@ -49,12 +49,13 @@ impl Engine for Postgres {
         format!("postgres:{}", s.version)
     }
 
-    fn services(&self, s: &EngineSettings, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {
+    fn services(&self, db: &Database, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {
+        let s = &db.settings;
         // Seed and the user's scripts, see `compose::write_files`.
         let volumes = vec![
-            compose::volume("postgres-data", data_dir(&s.version)),
+            compose::volume(&db.volumes()[0], data_dir(&s.version)),
             compose::bind(
-                &ctx.paths.init_dir(EngineId::Postgres),
+                &ctx.paths.init_dir(&db.id),
                 "/docker-entrypoint-initdb.d",
                 true,
             ),
@@ -81,34 +82,31 @@ impl Engine for Postgres {
                     5,
                 ),
             );
-        vec![("postgres".into(), service)]
+        vec![(db.id.clone(), service)]
     }
 
-    fn volumes(&self) -> &'static [&'static str] {
-        &["postgres-data"]
+    fn volume_suffixes(&self) -> &'static [&'static str] {
+        &["data"]
     }
 
     fn uses_initdb_dir(&self) -> bool {
         true
     }
 
-    fn run_scripts_args(&self, _s: &EngineSettings) -> Option<Vec<String>> {
+    fn run_scripts_args(&self, db: &Database) -> Option<Vec<String>> {
         let run = "psql -v ON_ERROR_STOP=1 -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -f \"$f\"";
         Some(super::exec_args(
-            "postgres",
+            db.service(),
             super::scripts_loop(super::INIT_SCRIPTS, run),
         ))
-    }
-
-    fn start_services(&self) -> &'static [&'static str] {
-        &["postgres"]
     }
 
     fn seed_sql(&self) -> Option<&'static str> {
         Some(include_str!("../../assets/seed/postgres.sql"))
     }
 
-    fn connection(&self, s: &EngineSettings, _paths: &AppPaths) -> ConnectionInfo {
+    fn connection(&self, db: &Database, _paths: &AppPaths) -> ConnectionInfo {
+        let s = &db.settings;
         ConnectionInfo::server(s, s.database.clone(), &s.user, &s.password)
             .with("URL", url("postgres", s))
             .with(
@@ -167,9 +165,9 @@ mod tests {
 
     #[test]
     fn connection_strings() {
-        let mut s = Postgres.default_settings();
-        s.password = "p@ss:w/rd".into();
-        let info = Postgres.connection(&s, &AppPaths::new("/x"));
+        let mut db = Database::first(EngineId::Postgres);
+        db.settings.password = "p@ss:w/rd".into();
+        let info = Postgres.connection(&db, &AppPaths::new("/x"));
         assert_eq!(info.port, Some(5432));
         assert_eq!(
             info.strings[0].1,

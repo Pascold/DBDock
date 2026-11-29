@@ -2,14 +2,14 @@ use std::path::PathBuf;
 
 use super::{ConnectionInfo, Engine, EngineId, Field};
 use crate::compose::{self, ComposeContext, Yaml};
-use crate::config::EngineSettings;
+use crate::config::{Database, EngineSettings};
 use crate::paths::AppPaths;
 
 pub struct Sqlite;
 
 /// Location of the database file on the host.
-pub fn database_file(s: &EngineSettings, paths: &AppPaths) -> PathBuf {
-    paths.sqlite_dir().join(&s.database)
+pub fn database_file(db: &Database, paths: &AppPaths) -> PathBuf {
+    paths.sqlite_dir(&db.id).join(&db.settings.database)
 }
 
 impl Engine for Sqlite {
@@ -44,16 +44,13 @@ impl Engine for Sqlite {
         format!("alpine:{}", s.version)
     }
 
-    fn services(&self, s: &EngineSettings, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {
+    fn services(&self, db: &Database, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {
+        let s = &db.settings;
         // No server: a one-shot container creates the file in the SQLite
         // folder of the data directory, where the user opens it directly.
         let mut volumes = vec![
-            compose::bind(&ctx.paths.sqlite_dir(), "/data", false),
-            compose::bind(
-                &ctx.paths.scripts_dir(EngineId::Sqlite),
-                "/dbdock-scripts",
-                true,
-            ),
+            compose::bind(&ctx.paths.sqlite_dir(&db.id), "/data", false),
+            compose::bind(&ctx.paths.scripts_dir(&db.id), "/dbdock-scripts", true),
         ];
         let create = if s.seed {
             volumes.push(compose::bind(
@@ -99,10 +96,10 @@ impl Engine for Sqlite {
             .with("volumes", Yaml::Seq(volumes))
             .with("entrypoint", Yaml::strings(["/bin/sh", "-c", &script]))
             .with("restart", "no");
-        vec![("sqlite".into(), service)]
+        vec![(db.id.clone(), service)]
     }
 
-    fn run_scripts_args(&self, _s: &EngineSettings) -> Option<Vec<String>> {
+    fn run_scripts_args(&self, db: &Database) -> Option<Vec<String>> {
         let script = format!(
             "set -e\n\
              apk add --no-cache sqlite > /dev/null\n\
@@ -111,19 +108,15 @@ impl Engine for Sqlite {
              {}",
             super::scripts_loop("/dbdock-scripts/*.sql", "sqlite3 -bail \"$db\" < \"$f\"")
         );
-        Some(super::run_args("sqlite", "/bin/sh", script))
-    }
-
-    fn start_services(&self) -> &'static [&'static str] {
-        &["sqlite"]
+        Some(super::run_args(db.service(), "/bin/sh", script))
     }
 
     fn seed_sql(&self) -> Option<&'static str> {
         Some(include_str!("../../assets/seed/sqlite.sql"))
     }
 
-    fn connection(&self, s: &EngineSettings, paths: &AppPaths) -> ConnectionInfo {
-        let file = database_file(s, paths).to_string_lossy().into_owned();
+    fn connection(&self, db: &Database, paths: &AppPaths) -> ConnectionInfo {
+        let file = database_file(db, paths).to_string_lossy().into_owned();
         ConnectionInfo {
             host: String::new(),
             port: None,

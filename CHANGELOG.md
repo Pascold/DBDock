@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Several databases per engine.** **Add database** in the top bar creates
+  another one of any engine, with a version and a name; it gets a free id
+  (`postgres-2`), the next free port and its own container, data volume,
+  scripts, init folder and snapshots. The name can be changed in Settings.
+  **Remove** on a card takes a database away, keeping its data, scripts and
+  snapshots unless "Also delete its data, scripts and snapshots" is ticked.
+  Ids of removed databases are never used again, so a new database cannot
+  pick up old data. InterBase runs once, as it has one license.
+- Snapshots move between databases of the same engine: archives are named
+  after the engine, and **Import** adds a snapshot to the open database.
+
+### Changed
+
+- `config.toml` lists databases under `[[databases]]` (schema version 2).
+  An older file is migrated on start and copied to `config.toml.v1.bak`
+  first. Each engine of 0.1 becomes one database with the engine as its id,
+  so its services, volumes (`dbdock_postgres-data`, ...) and folders keep
+  their names and the data stays where it is.
+- Port conflicts and messages name the database ("Shop"), not the engine.
+- **Restore defaults** in Settings keeps the port.
+
 ## [0.1.7] - 2026-11-29
 
 See how far the download of a database image is, remove image versions

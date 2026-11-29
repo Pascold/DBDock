@@ -1,6 +1,6 @@
 use super::{defaults, ConnectionInfo, Engine, EngineId, Field, HOST};
 use crate::compose::{self, ComposeContext, Yaml, MANUAL_PROFILE};
-use crate::config::EngineSettings;
+use crate::config::{Database, EngineSettings};
 use crate::paths::AppPaths;
 
 pub struct InterBase;
@@ -19,6 +19,9 @@ pub const LICENSE_MANAGER: &str = "/opt/interbase/bin/LicenseManagerLauncher";
 /// Without it the image's `ibstart.sh` would sit in the license manager
 /// menu, which looks like a running server that refuses every connection.
 pub const LICENSE_MISSING_EXIT: i64 = 78;
+/// Volume with the registered license. It has a fixed name, so the license
+/// survives "Reset data" and removing and adding the database again.
+pub const LICENSE_VOLUME: &str = "interbase-license";
 
 /// Starts the server only if the license manager saved a registered license
 /// (`.<serial>.slip`, the same test `ibstart.sh` makes).
@@ -77,7 +80,8 @@ impl Engine for InterBase {
         format!("radstudio/interbase:{}", s.version)
     }
 
-    fn services(&self, s: &EngineSettings, _ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {
+    fn services(&self, db: &Database, _ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {
+        let s = &db.settings;
         let service = compose::service(self.image(s))
             .with("platform", "linux/amd64")
             // Never started by a plain `docker compose up`: the license
@@ -91,8 +95,8 @@ impl Engine for InterBase {
             .with(
                 "volumes",
                 Yaml::Seq(vec![
-                    compose::volume("interbase-data", HOME),
-                    compose::volume("interbase-license", "/opt/interbase/license"),
+                    compose::volume(&db.volumes()[0], HOME),
+                    compose::volume(LICENSE_VOLUME, "/opt/interbase/license"),
                 ]),
             )
             .with("stdin_open", true)
@@ -102,15 +106,20 @@ impl Engine for InterBase {
                 "healthcheck",
                 compose::healthcheck("bash -c '</dev/tcp/127.0.0.1/3050'", 3, 20, 5),
             );
-        vec![("interbase".into(), service)]
+        vec![(db.id.clone(), service)]
     }
 
-    fn volumes(&self) -> &'static [&'static str] {
-        &["interbase-data"]
+    fn volume_suffixes(&self) -> &'static [&'static str] {
+        &["data"]
     }
 
     fn kept_volumes(&self) -> &'static [&'static str] {
-        &["interbase-license"]
+        &[LICENSE_VOLUME]
+    }
+
+    // One license, one server: the wizard and the license volume are shared.
+    fn max_databases(&self) -> Option<usize> {
+        Some(1)
     }
 
     // No init mechanism: databases are created by hand with isql.
@@ -118,15 +127,12 @@ impl Engine for InterBase {
         false
     }
 
-    fn start_services(&self) -> &'static [&'static str] {
-        &["interbase"]
-    }
-
     fn amd64_only(&self) -> bool {
         true
     }
 
-    fn connection(&self, s: &EngineSettings, _paths: &AppPaths) -> ConnectionInfo {
+    fn connection(&self, db: &Database, _paths: &AppPaths) -> ConnectionInfo {
+        let s = &db.settings;
         let path = database_path(s);
         ConnectionInfo::server(s, path.clone(), "SYSDBA", &s.admin_password)
             .with("InterBase", format!("{HOST}/{}:{path}", s.port))
