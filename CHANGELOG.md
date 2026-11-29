@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
 ### Added
 
 - **Several databases per engine.** **Add database** in the top bar creates
@@ -31,17 +33,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Filter and list view.** A field above the databases filters them by
   name, engine, version or port (Esc clears it). **Cards / List** switches
   to a compact list with one row per database: status, start or stop,
-  connection, copy, and the rest in the "…" menu. The choice is saved.
+  connection, console and the rest in the ⋮ menu. The choice is saved.
 - **Console** on every card: opens the database's command-line client
   (psql, mysql, mariadb, sqlcmd, isql, sqlite3, mongosh, redis-cli) inside
   its container in a new terminal, logged in to the database.
 - **Duplicate** adds a database with the same settings (its own id and a
   free port) right after the original and copies the data into it through
   a snapshot, which stays in the copy's snapshots.
-- Databases can be moved earlier or later (arrows on the card, menu in the
-  list); the order is saved.
-- **Stop databases on exit**, in the status bar: closing DBDock stops all
-  its databases.
+- Databases can be moved earlier or later (arrows on the card, ⋮ menu);
+  the order is saved.
+- **Stop databases on exit**, in the ⋮ menu of the top bar: closing DBDock
+  stops all its databases.
 - **Memory limit** per database in Settings (`mem_limit`), at least 256 MB
   and 2048 MB for SQL Server; empty means no limit.
 - Redis loads sample data on a new volume: customers and orders as hashes,
@@ -49,6 +51,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   switched off in Settings.
 
 ### Changed
+
+- **A calmer layout.** A card shows its name, status and three buttons:
+  the main action in the engine's colour (Start, Stop, Create file, Set up
+  license or Enable), Connection and Console. Everything else (settings,
+  restart, logs, copying the connection string, scripts, snapshots,
+  duplicate, enabled, order, reset, remove) is in the card's ⋮ menu, with
+  arrows next to it to move the card. The top
+  bar keeps **Add database**, **Start all enabled** and **Stop all**; the
+  data folder, images, export and stopping on exit moved to its ⋮ menu,
+  and a sun or moon next to EN / PL switches the theme. A disabled
+  database is dimmed and says "off".
 
 - `config.toml` lists databases under `[[databases]]` (schema version 2).
   An older file is migrated on start and copied to `config.toml.v1.bak`
@@ -241,7 +254,8 @@ old versions, and clearer InterBase license handling.
 - Release builds for Windows x86_64, Linux x86_64 and macOS (x86_64, aarch64)
   with SHA-256 checksums.
 
-[Unreleased]: https://github.com/Pascold/DBDock/compare/v0.1.7...HEAD
+[Unreleased]: https://github.com/Pascold/DBDock/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Pascold/DBDock/compare/v0.1.7...v0.2.0
 [0.1.7]: https://github.com/Pascold/DBDock/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/Pascold/DBDock/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/Pascold/DBDock/compare/v0.1.4...v0.1.5
