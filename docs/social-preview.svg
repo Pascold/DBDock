@@ -47,5 +47,7 @@
     <rect x="474" y="490" width="130" height="46" rx="23" fill="#F26B1D"/><text x="539" y="521" text-anchor="middle">Firebird</text>
     <rect x="616" y="490" width="138" height="46" rx="23" fill="#8E44AD"/><text x="685" y="521" text-anchor="middle">InterBase</text>
     <rect x="766" y="490" width="112" height="46" rx="23" fill="#0F80CC"/><text x="822" y="521" text-anchor="middle">SQLite</text>
+    <rect x="890" y="490" width="140" height="46" rx="23" fill="#00A35C"/><text x="960" y="521" text-anchor="middle">MongoDB</text>
+    <rect x="1042" y="490" width="100" height="46" rx="23" fill="#DC382C"/><text x="1092" y="521" text-anchor="middle">Redis</text>
   </g>
 </svg>

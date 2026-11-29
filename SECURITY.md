@@ -6,7 +6,8 @@ Only the latest release receives fixes.
 
 | Version | Supported |
 |---------|-----------|
-| 0.1.x   | Yes       |
+| 0.2.x   | Yes       |
+| 0.1.x   | No        |
 | < 0.1   | No        |
 
 ## Scope
@@ -19,7 +20,9 @@ not considered a vulnerability:
 - Default credentials are well known (`tester` / `tester123`, ...).
 
 To limit exposure, every port is published on `127.0.0.1` only, so the
-databases are not reachable from other machines.
+databases are not reachable from other machines, unless "Allow connections
+from other computers in the network" is turned on for a database in its
+settings.
 
 Problems that are in scope include, for example: DBDock exposing a database
 to the network, running commands that were not requested, writing outside
