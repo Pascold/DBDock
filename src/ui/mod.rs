@@ -2,6 +2,7 @@
 
 pub mod cards;
 pub mod docker_missing;
+pub mod images;
 pub mod interbase;
 pub mod settings;
 pub mod snapshots;
@@ -48,6 +49,13 @@ impl DbDockApp {
                     .clicked()
                 {
                     actions.push(Action::OpenFolder(self.paths.base().to_path_buf()));
+                }
+                if ui
+                    .add_enabled(ready, egui::Button::new(t("top.images")))
+                    .on_hover_text(t("top.images_hint"))
+                    .clicked()
+                {
+                    actions.push(Action::OpenImages);
                 }
                 if ui
                     .button(t("top.export_compose"))

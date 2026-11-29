@@ -115,7 +115,14 @@ impl DbDockApp {
                 ui.horizontal(|ui| {
                     if let Some(op) = running_op {
                         ui.spinner();
-                        let label = format!("{}…", crate::app::kind_text(op.kind));
+                        let label = match op.pull {
+                            Some(pull) if pull.extracting => t("card.pull_extracting").to_owned(),
+                            Some(pull) => tf(
+                                "card.pull_progress",
+                                &[("percent", &((pull.fraction() * 100.0) as u32))],
+                            ),
+                            None => format!("{}…", crate::app::kind_text(op.kind)),
+                        };
                         if ui
                             .link(label)
                             .on_hover_text(t("card.show_output"))
@@ -135,6 +142,31 @@ impl DbDockApp {
                         });
                     }
                 });
+                if let Some(pull) = running_op.and_then(|op| op.pull) {
+                    let text = if pull.total > 0 {
+                        tf(
+                            "card.pull_bytes",
+                            &[
+                                ("current", &crate::snapshots::format_size(pull.current)),
+                                ("total", &crate::snapshots::format_size(pull.total)),
+                            ],
+                        )
+                    } else {
+                        String::new()
+                    };
+                    ui.add(
+                        egui::ProgressBar::new(pull.fraction())
+                            .desired_height(6.0)
+                            .fill(accent),
+                    )
+                    .on_hover_text(tf(
+                        "card.pull_layers",
+                        &[("done", &pull.layers_done), ("count", &pull.layers)],
+                    ));
+                    if !text.is_empty() {
+                        ui.label(RichText::new(text).small().weak());
+                    }
+                }
                 if running_op.is_none() {
                     if let Some(diagnosis) = engine_diagnosis(id, &self.containers) {
                         diagnosis_ui(ui, id, diagnosis, busy, actions);

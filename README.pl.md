@@ -57,6 +57,10 @@ masz go zainstalowanego.
 - **Bezpieczne ustawienia domyślne**: porty są wystawiane tylko na
   `127.0.0.1`, a wszystko działa w osobnym projekcie compose `dbdock`.
 - **Eksport** wygenerowanego `docker-compose.yml`, żeby używać go bez DBDock.
+- **Postęp pobierania obrazu**: pierwsze uruchomienie bazy pokazuje, ile
+  obrazu już pobrano, zamiast długiego „Uruchamianie…”.
+- **Obrazy**: zobacz obrazy Dockera baz razem z rozmiarem i usuń wersje,
+  których DBDock już nie używa.
 - **Informacja o aktualizacji**: czerwony znacznik „Nieaktualna wersja” na
   dolnym pasku prowadzi do najnowszego wydania. DBDock wysyła w tym celu
   jedno anonimowe zapytanie do publicznego API GitHuba przy starcie i raz na

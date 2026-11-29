@@ -55,6 +55,10 @@ you, so you don't need to know Docker. You only need to have it installed.
 - **Safe defaults**: ports are published on `127.0.0.1` only and everything
   runs in a separate compose project called `dbdock`.
 - **Export** the generated `docker-compose.yml` to use it without DBDock.
+- **Image download progress**: the first start of a database shows how much
+  of its image is downloaded, instead of a long "Starting…".
+- **Images**: see the Docker images of the databases with their size and
+  remove the versions DBDock no longer uses.
 - **Update notice**: a red "Outdated" badge in the status bar links to the
   newest release. DBDock makes one anonymous request to the public GitHub
   API on start and once a day while it stays open (switch it off with

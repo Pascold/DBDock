@@ -48,6 +48,8 @@ pub struct Operation {
     /// Operations to start, one after the other, on the same engines once
     /// this one succeeds.
     pub then: Vec<OpKind>,
+    /// Download progress while the operation pulls images.
+    pub pull: Option<crate::docker::progress::PullProgress>,
 }
 
 impl Operation {
@@ -102,6 +104,10 @@ pub enum Action {
     SetLanguage(Language),
     SetCheckUpdates(bool),
     SetSnapshotBeforeReset(bool),
+    /// Open the window of the Docker images of the databases.
+    OpenImages,
+    /// Remove these images (`postgres:16`).
+    RemoveImages(Vec<String>),
 }
 
 pub struct DbDockApp {
@@ -122,6 +128,7 @@ pub struct DbDockApp {
     pub(crate) connection_window: Option<EngineId>,
     pub(crate) logs_window: Option<LogsWindow>,
     pub(crate) snapshots_window: Option<crate::ui::snapshots::SnapshotsWindow>,
+    pub(crate) images_window: Option<crate::ui::images::ImagesWindow>,
     pub(crate) confirm_reset: Option<EngineId>,
     pub(crate) interbase_wizard: bool,
     /// Kept alive: on X11 the clipboard content disappears with its owner.
@@ -176,6 +183,7 @@ impl DbDockApp {
             connection_window: None,
             logs_window: None,
             snapshots_window: None,
+            images_window: None,
             confirm_reset: None,
             interbase_wizard: false,
             clipboard: None,
@@ -350,6 +358,11 @@ impl DbDockApp {
                         op.output.push(line);
                     }
                 }
+                Event::Pull { op, progress } => {
+                    if let Some(op) = self.operations.iter_mut().find(|o| o.id == op) {
+                        op.pull = progress;
+                    }
+                }
                 Event::Finished { op, result } => self.on_finished(op, result),
                 Event::Logs { engine, result } => {
                     if let Some(logs) = self.logs_window.as_mut().filter(|l| l.engine == engine) {
@@ -482,6 +495,8 @@ impl DbDockApp {
             Action::ExportSnapshot(id, name) => self.export_snapshot(ctx, id, &name),
             Action::ImportSnapshot => self.import_snapshot(ctx),
             Action::PruneSnapshots(id) => self.prune_snapshots(id),
+            Action::OpenImages => self.open_images(ctx),
+            Action::RemoveImages(references) => self.remove_images(ctx, references),
             Action::SetSnapshotBeforeReset(enabled) => {
                 self.config.snapshot_before_reset = enabled;
                 self.save_config();
@@ -797,6 +812,7 @@ impl DbDockApp {
             result: None,
             disable_after,
             then: Vec::new(),
+            pull: None,
         });
         Some(id)
     }
@@ -1037,6 +1053,7 @@ impl eframe::App for DbDockApp {
         let ctx = ui.ctx().clone();
         self.recheck_updates(&ctx);
         self.recheck_usage(&ctx);
+        self.poll_images(&ctx);
         let mut actions = Vec::new();
 
         self.top_bar(ui, &mut actions);
@@ -1049,6 +1066,7 @@ impl eframe::App for DbDockApp {
         self.connection_window_ui(&ctx, &mut actions);
         self.logs_window_ui(&ctx);
         self.snapshots_window_ui(&ctx, &mut actions);
+        self.images_window_ui(&ctx, &mut actions);
         self.reset_confirm_ui(&ctx, &mut actions);
         self.interbase_wizard_ui(&ctx, &mut actions);
         self.output_window_ui(&ctx);

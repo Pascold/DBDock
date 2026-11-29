@@ -438,7 +438,12 @@ pub fn restore_commands(
 }
 
 fn compose(compose_file: &Path, verb: &str, services: &[&str]) -> Vec<String> {
-    let mut args = vec![verb];
+    // `up` and `create` may pull the image: report its progress.
+    let mut args = if matches!(verb, "up" | "create") {
+        vec![crate::docker::worker::PROGRESS, "json", verb]
+    } else {
+        vec![verb]
+    };
     if verb == "up" {
         args.push("-d");
     }

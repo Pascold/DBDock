@@ -4,6 +4,8 @@
 //! runs these functions on background threads.
 
 pub mod diagnose;
+pub mod images;
+pub mod progress;
 pub mod status;
 pub mod usage;
 pub mod worker;

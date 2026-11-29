@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::diagnose::Diagnoser;
+use super::progress::{Parsed, PullTracker};
 use super::status::{parse_ps, ContainerState};
 use super::{check, compose_args, run, run_streaming, DockerCheck};
 use crate::compose::PROJECT;
@@ -62,6 +63,12 @@ pub enum Event {
         op: OpId,
         line: String,
     },
+    /// Download progress of the images an operation pulls; `None` once no
+    /// image is being pulled.
+    Pull {
+        op: OpId,
+        progress: Option<super::progress::PullProgress>,
+    },
     Finished {
         op: OpId,
         result: Result<(), String>,
@@ -78,6 +85,8 @@ pub const LOG_LINES: usize = 500;
 const STATUS_INTERVAL: Duration = Duration::from_secs(3);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(15);
 const LOGS_TIMEOUT: Duration = Duration::from_secs(30);
+/// Global compose flag; with `json` the worker can follow image downloads.
+pub const PROGRESS: &str = "--progress";
 
 type Notify = Arc<dyn Fn() + Send + Sync>;
 
@@ -228,16 +237,34 @@ fn run_all(op: OpId, commands: &[Vec<String>], sender: &EventSender) -> Result<(
         });
         let tail = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let tail_writer = Arc::clone(&tail);
-        let ok = run_streaming(args, move |line| {
-            if let Ok(mut tail) = tail_writer.lock() {
-                tail.push(line.clone());
-                if tail.len() > 5 {
-                    tail.remove(0);
+        // Shared by the stdout and stderr readers.
+        let pull = Arc::new(std::sync::Mutex::new(PullState::default()));
+        let ok = run_streaming(args, move |raw| {
+            let Ok(mut pull) = pull.lock() else {
+                return;
+            };
+            match pull.tracker.parse(&raw) {
+                Parsed::Text(line) => {
+                    if let Ok(mut tail) = tail_writer.lock() {
+                        tail.push(line.clone());
+                        if tail.len() > 5 {
+                            tail.remove(0);
+                        }
+                    }
+                    line_sender.send(Event::Output { op, line });
                 }
+                Parsed::Layer => {}
             }
-            line_sender.send(Event::Output { op, line });
+            // Only changes worth a repaint: a new percent or phase.
+            let progress = pull.tracker.progress();
+            let key = progress.map(|p| ((p.fraction() * 100.0) as u32, p.extracting));
+            if key != pull.sent {
+                pull.sent = key;
+                line_sender.send(Event::Pull { op, progress });
+            }
         })
         .map_err(|e| format!("cannot run docker: {e}"))?;
+        sender.send(Event::Pull { op, progress: None });
         if !ok {
             let tail = tail.lock().map(|t| t.join("\n")).unwrap_or_default();
             return Err(if tail.is_empty() {
@@ -248,6 +275,14 @@ fn run_all(op: OpId, commands: &[Vec<String>], sender: &EventSender) -> Result<(
         }
     }
     Ok(())
+}
+
+/// Progress of the images one command pulls.
+#[derive(Default)]
+struct PullState {
+    tracker: PullTracker,
+    /// Percent and phase last sent to the UI.
+    sent: Option<(u32, bool)>,
 }
 
 /// Docker invocations (argument lists) for an operation.
@@ -262,10 +297,10 @@ pub fn op_commands(kind: OpKind, compose_file: &Path, engines: &[EngineId]) -> V
         compose_args(compose_file, &args)
     };
     match kind {
-        OpKind::Start => vec![compose(&["up", "-d"])],
+        OpKind::Start => vec![compose(&[PROGRESS, "json", "up", "-d"])],
         OpKind::Stop => vec![compose(&["stop"])],
         OpKind::Restart => vec![compose(&["restart"])],
-        OpKind::Recreate => vec![compose(&["up", "-d", "--force-recreate"])],
+        OpKind::Recreate => vec![compose(&[PROGRESS, "json", "up", "-d", "--force-recreate"])],
         OpKind::Remove => vec![compose(&["rm", "--stop", "--force"])],
         // Built by the app, see `OpKind::is_planned`.
         OpKind::RunScripts | OpKind::SaveSnapshot | OpKind::RestoreSnapshot => Vec::new(),
@@ -303,7 +338,9 @@ mod tests {
     fn start_includes_helper_services() {
         assert_eq!(
             commands(OpKind::Start, &[EngineId::Postgres, EngineId::MsSql]),
-            vec![format!("{PREFIX} up -d postgres mssql mssql-init")]
+            vec![format!(
+                "{PREFIX} --progress json up -d postgres mssql mssql-init"
+            )]
         );
     }
 
@@ -331,7 +368,9 @@ mod tests {
     fn recreate_forces_new_containers() {
         assert_eq!(
             commands(OpKind::Recreate, &[EngineId::MySql]),
-            vec![format!("{PREFIX} up -d --force-recreate mysql")]
+            vec![format!(
+                "{PREFIX} --progress json up -d --force-recreate mysql"
+            )]
         );
     }
 

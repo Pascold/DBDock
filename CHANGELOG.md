@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every release file gets a signed build provenance attestation, so anyone
   can check that it was built from this repository:
   `gh attestation verify <file> --repo Pascold/DBDock`.
+- While a database starts for the first time, its card shows the download of
+  the image: percent, bytes and a progress bar, then "Unpacking image…".
+  DBDock reads the progress with `docker compose --progress json`; the
+  output window shows the same steps as readable lines.
+- **Images** in the top bar lists the Docker images of the database engines
+  with their size and whether DBDock uses them. Unused versions are ticked
+  and can be removed after a confirmation; images that are configured or
+  used by a container cannot be selected. Alpine is not listed.
 
 ## [0.1.6] - 2026-11-28
 
