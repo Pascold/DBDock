@@ -114,10 +114,11 @@ fn create_dir(dir: &Path) -> Result<(), ConfigError> {
     })
 }
 
-/// The user's `.sql` files of database `id`, sorted by name (the order they
-/// run in).
-pub fn user_scripts(paths: &AppPaths, id: &str) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(paths.scripts_dir(id)) else {
+/// The user's scripts of `db` (`.sql`, `.js` for MongoDB), sorted by name
+/// (the order they run in).
+pub fn user_scripts(paths: &AppPaths, db: &Database) -> Vec<PathBuf> {
+    let extension = db.engine.engine().script_extension();
+    let Ok(entries) = std::fs::read_dir(paths.scripts_dir(&db.id)) else {
         return Vec::new();
     };
     let mut scripts: Vec<PathBuf> = entries
@@ -127,7 +128,7 @@ pub fn user_scripts(paths: &AppPaths, id: &str) -> Vec<PathBuf> {
             path.is_file()
                 && path
                     .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("sql"))
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
         })
         .collect();
     scripts.sort();
@@ -135,7 +136,7 @@ pub fn user_scripts(paths: &AppPaths, id: &str) -> Vec<PathBuf> {
 }
 
 /// Rebuilds the folder mounted at `/docker-entrypoint-initdb.d`: the seed
-/// (`10-dbdock-seed.sql`) followed by copies of the user's scripts
+/// (`10-dbdock-seed.sql`, `.js` for MongoDB) followed by copies of the user's scripts
 /// (`20-<name>`). The image runs them only when its data is created.
 fn fill_init_dir(paths: &AppPaths, db: &Database) -> Result<(), ConfigError> {
     let dir = paths.init_dir(&db.id);
@@ -150,12 +151,14 @@ fn fill_init_dir(paths: &AppPaths, db: &Database) -> Result<(), ConfigError> {
             std::fs::remove_file(&path).map_err(io)?;
         }
     }
+    let engine = db.engine.engine();
     if db.settings.seed {
-        if let Some(sql) = db.engine.engine().seed_sql() {
-            write_atomic(&dir.join("10-dbdock-seed.sql"), sql.as_bytes())?;
+        if let Some(sql) = engine.seed_sql() {
+            let name = format!("10-dbdock-seed.{}", engine.script_extension());
+            write_atomic(&dir.join(name), sql.as_bytes())?;
         }
     }
-    for script in user_scripts(paths, &db.id) {
+    for script in user_scripts(paths, db) {
         let Some(name) = script.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
@@ -379,7 +382,7 @@ mod tests {
         write_files(&config, &ctx).unwrap();
         assert_eq!(listing(&init), ["20-01_schema.SQL"]);
         assert_eq!(
-            user_scripts(&paths, id.key())
+            user_scripts(&paths, config.first(id).unwrap())
                 .iter()
                 .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
                 .collect::<Vec<_>>(),

@@ -28,8 +28,8 @@ masz go zainstalowanego.
 
 ## Funkcje
 
-- **Siedem silników**: PostgreSQL, MariaDB, MySQL, MS SQL Server, Firebird,
-  InterBase i SQLite, każdy w osobnym kontenerze.
+- **Dziewięć silników**: PostgreSQL, MariaDB, MySQL, MS SQL Server, Firebird,
+  InterBase, SQLite, MongoDB i Redis, każdy w osobnym kontenerze.
 - **Kilka baz jednego silnika**: **Dodaj bazę** tworzy kolejną, na przykład
   PostgreSQL 13 obok PostgreSQL 17 albo osobny MySQL dla każdego projektu,
   każda z własną nazwą, portem, danymi, skryptami i kopiami. **Usuń**
@@ -38,14 +38,16 @@ masz go zainstalowanego.
   zresetować bazę, lub uruchomić od razu wszystkie włączone. Status na żywo
   (Gotowa, Uruchamianie, Zatrzymana, ...) z healthchecków kontenerów.
 - **Dane połączenia gotowe do skopiowania**: host, port, użytkownik, hasło
-  i connection stringi (URL, JDBC, ADO.NET, Firebird, sqlcmd).
+  i connection stringi (URL, JDBC, ADO.NET, Firebird, sqlcmd, MongoDB URI,
+  StackExchange.Redis).
 - **Dane testowe** ze znakami diakrytycznymi (ü, é, ł, ß, €…), które
   wyłapują błędy kodowania: tabele `customers` i `orders` oraz widok
-  `v_customer_summary`.
-- **Własne skrypty**: wrzuć pliki `.sql` do folderu **Skrypty** danej bazy, a
+  `v_customer_summary` (kolekcje i widok w MongoDB; Redis startuje pusty).
+- **Własne skrypty**: wrzuć pliki `.sql` (skrypty mongosh `.js` dla MongoDB)
+  do folderu **Skrypty** danej bazy, a
   wykonają się w kolejności nazw, po danych testowych, przy tworzeniu jej
   danych albo na istniejącej bazie przez **Skrypty → Uruchom teraz**
-  (wszystkie bazy oprócz InterBase).
+  (wszystkie bazy oprócz InterBase i Redis).
 - **Kopie**: zapisz dane bazy i przywróć je później, na przykład przed
   każdym testem. Kopia pasuje do wersji, z którą ją zapisano. Kopię można
   wyeksportować jako jeden plik `.zip` i zaimportować na innym komputerze.
@@ -83,6 +85,8 @@ masz go zainstalowanego.
 | Firebird | `firebirdsql/firebird:5` | 3050 → 3050 | `testdb` (alias pliku `/var/lib/firebird/data/testdb.fdb`) | `tester` / `tester123` | `SYSDBA` / `masterkey` |
 | InterBase (eksperymentalnie) | `radstudio/interbase:2020.4` | 3051 → 3050 | tworzysz sam (patrz niżej) | — | `SYSDBA` / `masterkey` |
 | SQLite | `alpine:3` + `sqlite` | — | `test.db` w folderze danych | — | — |
+| MongoDB | `mongo:8.0` | 27017 → 27017 | `testdb` | `tester` / `tester123` (tworzony w `admin`) | — (użytkownik jest rootem) |
+| Redis | `redis:8.2` | 6379 → 6379 | `0` | hasło `tester123` (użytkownik `default`) | — |
 
 Każdą wartość można zmienić w **Ustawieniach** bazy. PostgreSQL 18 i nowsze
 trzymają dane w innym katalogu; DBDock dobiera ścieżkę wolumenu do wersji
@@ -197,6 +201,8 @@ Dla ustawień domyślnych:
 | Firebird (JDBC) | `jdbc:firebird://localhost:3050//var/lib/firebird/data/testdb.fdb` |
 | InterBase | `localhost/3051:/opt/interbase/testdb.ib` |
 | SQLite | plik `sqlite/test.db` w folderze danych |
+| MongoDB | `mongodb://tester:tester123@localhost:27017/testdb?authSource=admin` |
+| Redis | `redis://:tester123@localhost:6379/0` |
 
 Okno **Połączenie** pokazuje te wartości dla bieżących ustawień, a znaki
 specjalne w hasłach są tam, gdzie trzeba, zakodowane w URL.
@@ -300,7 +306,7 @@ który sprawdza wygenerowane pliki przez `docker compose config`.
 
 ## Plany
 
-- Kolejne silniki: Oracle Database Free, IBM Db2, ClickHouse, MongoDB, Redis.
+- Kolejne silniki: Oracle Database Free, IBM Db2, ClickHouse.
 - Podpisane i notaryzowane wydania, paczka aplikacji dla macOS.
 
 Pomysły i pull requesty są mile widziane.

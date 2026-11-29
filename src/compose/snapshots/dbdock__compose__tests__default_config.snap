@@ -184,9 +184,63 @@ services:
       - "-c"
       - "set -e\napk add --no-cache sqlite > /dev/null\ndb=\"/data/$$DBDOCK_DB\"\nif [ -f \"$$db\" ]; then\n  echo \"DBDock: $$db already exists\"\nelse\n  tmp=\"$$db.part\"\n  rm -f \"$$tmp\"\n  sqlite3 -bail \"$$tmp\" < /seed/sqlite.sql\n  for f in /dbdock-scripts/*.sql; do\n    [ -e \"$$f\" ] || continue\n    echo \"DBDock: running $$f\"\n    sqlite3 -bail \"$$tmp\" < \"$$f\"\n  done\n  mv \"$$tmp\" \"$$db\"\n  echo \"DBDock: created $$db\"\nfi\n"
     restart: "no"
+  mongodb:
+    image: "mongo:8.0"
+    environment:
+      MONGO_INITDB_DATABASE: "testdb"
+      MONGO_INITDB_ROOT_USERNAME: "tester"
+      MONGO_INITDB_ROOT_PASSWORD: "tester123"
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - type: "volume"
+        source: "mongodb-data"
+        target: "/data/db"
+      - type: "volume"
+        source: "mongodb-config"
+        target: "/data/configdb"
+      - type: "bind"
+        source: "/home/tester/.config/dbdock/init/mongodb"
+        target: "/docker-entrypoint-initdb.d"
+        read_only: true
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - "mongosh --quiet --host \"$$HOSTNAME\" --eval \"db.adminCommand('ping').ok\" | grep -q 1"
+      interval: "3s"
+      timeout: "10s"
+      retries: 40
+      start_period: "5s"
+  redis:
+    image: "redis:8.2"
+    command:
+      - "redis-server"
+      - "--requirepass"
+      - "tester123"
+      - "--appendonly"
+      - "yes"
+    environment:
+      REDISCLI_AUTH: "tester123"
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - type: "volume"
+        source: "redis-data"
+        target: "/data"
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - "redis-cli ping | grep -q PONG"
+      interval: "2s"
+      timeout: "10s"
+      retries: 30
+      start_period: "3s"
 volumes:
   postgres-data: {}
   mariadb-data: {}
   mysql-data: {}
   mssql-data: {}
   firebird-data: {}
+  mongodb-data: {}
+  mongodb-config: {}
+  redis-data: {}

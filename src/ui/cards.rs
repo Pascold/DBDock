@@ -273,9 +273,14 @@ impl DbDockApp {
                     if engine.custom_scripts() {
                         ui.menu_button(t("card.scripts"), |ui| {
                             // The folder is read only while the menu is open.
-                            let count = crate::compose::user_scripts(&self.paths, key).len();
+                            let count = crate::compose::user_scripts(&self.paths, db).len();
+                            let ext = engine.script_extension();
                             ui.label(
-                                RichText::new(tf("card.scripts_hint", &[("count", &count)])).weak(),
+                                RichText::new(tf(
+                                    "card.scripts_hint",
+                                    &[("count", &count), ("ext", &ext)],
+                                ))
+                                .weak(),
                             );
                             ui.separator();
                             if ui.button(t("card.scripts_open")).clicked() {

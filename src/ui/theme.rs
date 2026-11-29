@@ -15,6 +15,8 @@ pub fn engine_color(id: EngineId) -> Color32 {
         EngineId::Firebird => Color32::from_rgb(0xF2, 0x6B, 0x1D),
         EngineId::InterBase => Color32::from_rgb(0x8E, 0x44, 0xAD),
         EngineId::Sqlite => Color32::from_rgb(0x0F, 0x80, 0xCC),
+        EngineId::MongoDb => Color32::from_rgb(0x00, 0xA3, 0x5C),
+        EngineId::Redis => Color32::from_rgb(0xDC, 0x38, 0x2C),
     }
 }
 
@@ -28,6 +30,8 @@ pub fn engine_monogram(id: EngineId) -> &'static str {
         EngineId::Firebird => "FB",
         EngineId::InterBase => "IB",
         EngineId::Sqlite => "SL",
+        EngineId::MongoDb => "Mo",
+        EngineId::Redis => "Re",
     }
 }
 

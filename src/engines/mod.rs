@@ -5,9 +5,11 @@
 mod firebird;
 pub mod interbase;
 mod mariadb;
+mod mongodb;
 mod mssql;
 mod mysql;
 mod postgres;
+mod redis;
 pub mod sqlite;
 
 use serde::{Deserialize, Serialize};
@@ -28,11 +30,13 @@ pub enum EngineId {
     Firebird,
     InterBase,
     Sqlite,
+    MongoDb,
+    Redis,
 }
 
 impl EngineId {
     /// All engines in display order.
-    pub const ALL: [EngineId; 7] = [
+    pub const ALL: [EngineId; 9] = [
         EngineId::Postgres,
         EngineId::MariaDb,
         EngineId::MySql,
@@ -40,6 +44,8 @@ impl EngineId {
         EngineId::Firebird,
         EngineId::InterBase,
         EngineId::Sqlite,
+        EngineId::MongoDb,
+        EngineId::Redis,
     ];
 
     /// Stable lowercase key (config key, compose service and profile name).
@@ -52,6 +58,8 @@ impl EngineId {
             EngineId::Firebird => "firebird",
             EngineId::InterBase => "interbase",
             EngineId::Sqlite => "sqlite",
+            EngineId::MongoDb => "mongodb",
+            EngineId::Redis => "redis",
         }
     }
 
@@ -65,6 +73,8 @@ impl EngineId {
             EngineId::Firebird => "Firebird",
             EngineId::InterBase => "InterBase",
             EngineId::Sqlite => "SQLite",
+            EngineId::MongoDb => "MongoDB",
+            EngineId::Redis => "Redis",
         }
     }
 
@@ -83,6 +93,8 @@ impl EngineId {
             EngineId::Firebird => &firebird::Firebird,
             EngineId::InterBase => &interbase::InterBase,
             EngineId::Sqlite => &sqlite::Sqlite,
+            EngineId::MongoDb => &mongodb::MongoDb,
+            EngineId::Redis => &redis::Redis,
         }
     }
 }
@@ -170,7 +182,13 @@ pub trait Engine: Sync {
         None
     }
 
-    /// Sample data script (`assets/seed/<engine>.sql`), if supported.
+    /// Extension of the user's scripts and the seed: `sql`, `js` for
+    /// MongoDB.
+    fn script_extension(&self) -> &'static str {
+        "sql"
+    }
+
+    /// Sample data script (`assets/seed/<engine>.<extension>`), if supported.
     fn seed_sql(&self) -> Option<&'static str> {
         None
     }
@@ -313,7 +331,7 @@ pub(crate) fn scripts_loop(glob: &str, command: &str) -> String {
            echo \"DBDock: running ${{n#20-}}\"\n  \
            {command}\n\
          done\n\
-         if [ \"$found\" = 0 ]; then echo \"DBDock: no .sql files to run\"; fi\n"
+         if [ \"$found\" = 0 ]; then echo \"DBDock: no scripts to run\"; fi\n"
     )
 }
 

@@ -255,6 +255,8 @@ fn connection_note(id: EngineId) -> Option<&'static str> {
         EngineId::Firebird => Some(t("connection.note_firebird")),
         EngineId::InterBase => Some(t("connection.note_interbase")),
         EngineId::Sqlite => Some(t("connection.note_sqlite")),
+        EngineId::MongoDb => Some(t("connection.note_mongodb")),
+        EngineId::Redis => Some(t("connection.note_redis")),
         _ => None,
     }
 }

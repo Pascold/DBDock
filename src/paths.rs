@@ -47,7 +47,8 @@ impl AppPaths {
     }
 
     pub fn seed_file(&self, id: EngineId) -> PathBuf {
-        self.seed_dir().join(format!("{}.sql", id.key()))
+        self.seed_dir()
+            .join(format!("{}.{}", id.key(), id.engine().script_extension()))
     }
 
     /// Folder with the database file of a SQLite database: `sqlite` for the

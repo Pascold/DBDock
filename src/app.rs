@@ -1044,10 +1044,14 @@ impl DbDockApp {
             return;
         };
         let (engine, name) = (db.engine, db.name.clone());
-        if crate::compose::user_scripts(&self.paths, id).is_empty() {
+        let extension = db.engine.engine().script_extension();
+        if crate::compose::user_scripts(&self.paths, db).is_empty() {
             self.toasts.info(tf(
                 "app.no_scripts",
-                &[("path", &self.paths.scripts_dir(id).display())],
+                &[
+                    ("ext", &extension),
+                    ("path", &self.paths.scripts_dir(id).display()),
+                ],
             ));
             return;
         }

@@ -432,6 +432,17 @@ fn migrate_v0_to_v1(_table: &mut toml::Table) {}
 /// Version 1 had one database per engine under `[engines.<engine>]`. Each
 /// becomes a database whose id is the engine key, so its services, volumes
 /// and folders keep their names and the data stays where it is.
+/// Engines of DBDock 0.1 (config version 1).
+const V1_ENGINES: [EngineId; 7] = [
+    EngineId::Postgres,
+    EngineId::MariaDb,
+    EngineId::MySql,
+    EngineId::MsSql,
+    EngineId::Firebird,
+    EngineId::InterBase,
+    EngineId::Sqlite,
+];
+
 fn migrate_v1_to_v2(table: &mut toml::Table) {
     let mut engines = match table.remove("engines") {
         Some(toml::Value::Table(engines)) => engines,
@@ -444,6 +455,11 @@ fn migrate_v1_to_v2(table: &mut toml::Table) {
                 Some(toml::Value::Table(entry)) => entry,
                 _ => toml::Table::new(),
             };
+            // Engines DBDock 0.1 did not have are added switched off, so
+            // "Start all" does not pull images nobody asked for.
+            if !V1_ENGINES.contains(&id) {
+                entry.insert("enabled".into(), toml::Value::Boolean(false));
+            }
             entry.insert("id".into(), toml::Value::String(id.key().into()));
             entry.insert("engine".into(), toml::Value::String(id.key().into()));
             entry
@@ -537,9 +553,14 @@ mod tests {
                 "mssql",
                 "firebird",
                 "interbase",
-                "sqlite"
+                "sqlite",
+                "mongodb",
+                "redis"
             ]
         );
+        // Engines added after 0.1 do not start on their own.
+        assert!(!config.database("redis").unwrap().settings.enabled);
+        assert!(!config.database("mongodb").unwrap().settings.enabled);
         // Same names as before: services, volumes and folders keep working.
         let pg = config.database("postgres").unwrap();
         assert_eq!(pg.engine, EngineId::Postgres);

@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   snapshots unless "Also delete its data, scripts and snapshots" is ticked.
   Ids of removed databases are never used again, so a new database cannot
   pick up old data. InterBase runs once, as it has one license.
+- **MongoDB and Redis.** MongoDB (`mongo:8.0`, also 9.0, 7.0 and 6.0) gets the
+  sample data as collections and a view and runs your own `.js` mongosh
+  scripts, at creation or with **Run now**. Redis (`redis:8.2`, also 8.4,
+  7.4, 7.2 and 6.2) runs with a password and the append-only file, so no
+  write is lost on a stop. Both support snapshots. An older configuration
+  gets them switched off, so **Start all** does not pull new images.
 - Snapshots move between databases of the same engine: archives are named
   after the engine, and **Import** adds a snapshot to the open database.
 

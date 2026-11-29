@@ -27,8 +27,8 @@ you, so you don't need to know Docker. You only need to have it installed.
 
 ## Features
 
-- **Seven engines**: PostgreSQL, MariaDB, MySQL, MS SQL Server, Firebird,
-  InterBase and SQLite, each in its own container.
+- **Nine engines**: PostgreSQL, MariaDB, MySQL, MS SQL Server, Firebird,
+  InterBase, SQLite, MongoDB and Redis, each in its own container.
 - **Several databases per engine**: **Add database** creates another one,
   for example PostgreSQL 13 next to PostgreSQL 17 or one MySQL per project,
   each with its own name, port, data, scripts and snapshots. **Remove**
@@ -38,13 +38,16 @@ you, so you don't need to know Docker. You only need to have it installed.
   enabled ones at once. Live status (Healthy, Starting, Stopped, ...) from
   the containers' healthchecks.
 - **Ready-to-copy connection details**: host, port, user, password and
-  connection strings (URL, JDBC, ADO.NET, Firebird, sqlcmd).
+  connection strings (URL, JDBC, ADO.NET, Firebird, sqlcmd, MongoDB URI,
+  StackExchange.Redis).
 - **Sample data** with accented letters (ü, é, ł, ß, €…) to catch encoding
-  bugs: tables `customers` and `orders` and the view `v_customer_summary`.
-- **Your own scripts**: put `.sql` files in a database's **Scripts** folder and
+  bugs: tables `customers` and `orders` and the view `v_customer_summary`
+  (collections and a view in MongoDB; Redis starts empty).
+- **Your own scripts**: put `.sql` files (`.js` mongosh scripts for MongoDB)
+  in a database's **Scripts** folder and
   they run in name order, after the sample data, when its data is created,
   or on the existing database with **Scripts → Run now** (all databases
-  except InterBase).
+  except InterBase and Redis).
 - **Snapshots**: save the data of a database and restore it later, for
   example before every test run. A snapshot fits the version it was saved
   with. Export a snapshot as one `.zip` file and import it on another
@@ -81,6 +84,8 @@ you, so you don't need to know Docker. You only need to have it installed.
 | Firebird | `firebirdsql/firebird:5` | 3050 → 3050 | `testdb` (alias of `/var/lib/firebird/data/testdb.fdb`) | `tester` / `tester123` | `SYSDBA` / `masterkey` |
 | InterBase (experimental) | `radstudio/interbase:2020.4` | 3051 → 3050 | created by you (see below) | — | `SYSDBA` / `masterkey` |
 | SQLite | `alpine:3` + `sqlite` | — | `test.db` in the data folder | — | — |
+| MongoDB | `mongo:8.0` | 27017 → 27017 | `testdb` | `tester` / `tester123` (created in `admin`) | — (the user is root) |
+| Redis | `redis:8.2` | 6379 → 6379 | `0` | password `tester123` (user `default`) | — |
 
 Every value can be changed in the database's **Settings**. PostgreSQL 18 and
 newer store their data in a different folder; DBDock picks the right volume
@@ -193,6 +198,8 @@ With the default settings:
 | Firebird (JDBC) | `jdbc:firebird://localhost:3050//var/lib/firebird/data/testdb.fdb` |
 | InterBase | `localhost/3051:/opt/interbase/testdb.ib` |
 | SQLite | the file `sqlite/test.db` in the data folder |
+| MongoDB | `mongodb://tester:tester123@localhost:27017/testdb?authSource=admin` |
+| Redis | `redis://:tester123@localhost:6379/0` |
 
 The **Connection** window shows these strings for your current settings,
 with special characters in passwords already URL-encoded where needed.
@@ -296,7 +303,7 @@ which validates generated files with `docker compose config`.
 
 ## Roadmap
 
-- More engines: Oracle Database Free, IBM Db2, ClickHouse, MongoDB, Redis.
+- More engines: Oracle Database Free, IBM Db2, ClickHouse.
 - Signed and notarized releases, a macOS app bundle.
 
 Ideas and pull requests are welcome.

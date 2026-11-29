@@ -33,7 +33,7 @@ const NORMAL_EXIT: [i64; 3] = [0, 137, 143];
 const MAX_LEN: usize = 600;
 
 /// Messages of a server that refuses data written by another version.
-const INCOMPATIBLE_DATA: [&str; 7] = [
+const INCOMPATIBLE_DATA: [&str; 10] = [
     // PostgreSQL, another major version.
     "database files are incompatible with server",
     // PostgreSQL 18+ images finding data of the old layout.
@@ -46,6 +46,11 @@ const INCOMPATIBLE_DATA: [&str; 7] = [
     // MariaDB downgrade.
     "unsupported redo log format",
     "upgrade after a crash is not supported",
+    // MongoDB, data of a version more than one step away.
+    "upgrade problem",
+    "invalid featurecompatibilityversion",
+    // Redis downgrade.
+    "can't handle rdb format version",
 ];
 
 /// Words that mark an error line in a log.
