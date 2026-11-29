@@ -17,7 +17,10 @@ fn main() {
         .set("FileVersion", version)
         .set("InternalName", "dbdock")
         .set("OriginalFilename", "dbdock.exe")
-        .set("LegalCopyright", "© 2026 Pascal Walski (Pascold). MIT OR Apache-2.0");
+        .set(
+            "LegalCopyright",
+            "© 2026 Pascal Walski (Pascold). MIT OR Apache-2.0",
+        );
     if let Err(e) = resource.compile() {
         // A missing resource compiler must not go unnoticed in release builds.
         panic!("cannot embed the Windows icon: {e}");
