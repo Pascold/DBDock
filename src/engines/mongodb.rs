@@ -22,6 +22,7 @@ impl Engine for MongoDb {
             seed: true,
             lan_access: false,
             autostart: false,
+            memory_mb: 0,
         }
     }
 
@@ -34,6 +35,7 @@ impl Engine for MongoDb {
             Field::Password,
             Field::Seed,
             Field::LanAccess,
+            Field::Memory,
             Field::Autostart,
         ]
     }
@@ -114,6 +116,24 @@ impl Engine for MongoDb {
 
     fn seed_sql(&self) -> Option<&'static str> {
         Some(include_str!("../../assets/seed/mongodb.js"))
+    }
+
+    fn console_args(&self, db: &Database) -> Option<Vec<String>> {
+        let s = &db.settings;
+        Some(super::console_exec(
+            db.service(),
+            &[],
+            &[
+                "mongosh",
+                "-u",
+                &s.user,
+                "-p",
+                &s.password,
+                "--authenticationDatabase",
+                "admin",
+                &s.database,
+            ],
+        ))
     }
 
     fn connection(&self, db: &Database, _paths: &AppPaths) -> ConnectionInfo {

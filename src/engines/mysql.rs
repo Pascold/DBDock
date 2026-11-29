@@ -22,6 +22,7 @@ impl Engine for MySql {
             seed: true,
             lan_access: false,
             autostart: false,
+            memory_mb: 0,
         }
     }
 
@@ -35,6 +36,7 @@ impl Engine for MySql {
             Field::AdminPassword,
             Field::Seed,
             Field::LanAccess,
+            Field::Memory,
             Field::Autostart,
         ]
     }
@@ -111,6 +113,15 @@ impl Engine for MySql {
 
     fn seed_sql(&self) -> Option<&'static str> {
         Some(include_str!("../../assets/seed/mysql.sql"))
+    }
+
+    fn console_args(&self, db: &Database) -> Option<Vec<String>> {
+        let s = &db.settings;
+        Some(super::console_exec(
+            db.service(),
+            &[("MYSQL_PWD", &s.password)],
+            &["mysql", "-u", &s.user, &s.database],
+        ))
     }
 
     fn connection(&self, db: &Database, _paths: &AppPaths) -> ConnectionInfo {

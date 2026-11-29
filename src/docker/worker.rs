@@ -39,6 +39,8 @@ pub enum OpKind {
     SaveSnapshot,
     /// Replace the data with a snapshot.
     RestoreSnapshot,
+    /// Copy the data of a database into a new one.
+    Duplicate,
 }
 
 impl OpKind {
@@ -47,7 +49,7 @@ impl OpKind {
     pub fn is_planned(self) -> bool {
         matches!(
             self,
-            OpKind::RunScripts | OpKind::SaveSnapshot | OpKind::RestoreSnapshot
+            OpKind::RunScripts | OpKind::SaveSnapshot | OpKind::RestoreSnapshot | OpKind::Duplicate
         )
     }
 }
@@ -303,7 +305,9 @@ pub fn op_commands(kind: OpKind, compose_file: &Path, dbs: &[&Database]) -> Vec<
         OpKind::Recreate => vec![compose(&[PROGRESS, "json", "up", "-d", "--force-recreate"])],
         OpKind::Remove => vec![compose(&["rm", "--stop", "--force"])],
         // Built by the app, see `OpKind::is_planned`.
-        OpKind::RunScripts | OpKind::SaveSnapshot | OpKind::RestoreSnapshot => Vec::new(),
+        OpKind::RunScripts | OpKind::SaveSnapshot | OpKind::RestoreSnapshot | OpKind::Duplicate => {
+            Vec::new()
+        }
         OpKind::Reset => {
             let mut commands = vec![compose(&["rm", "--stop", "--force", "--volumes"])];
             let volumes: Vec<String> = dbs

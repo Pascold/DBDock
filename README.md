@@ -38,15 +38,25 @@ you, so you don't need to know Docker. You only need to have it installed.
   enabled ones at once. Live status (Healthy, Starting, Stopped, ...) from
   the containers' healthchecks.
 - **Start with DBDock**: tick it in a database's **Settings** and that
-  database starts whenever DBDock opens.
+  database starts whenever DBDock opens. **Stop databases on exit** in the
+  status bar stops them again when DBDock closes.
+- **Console**: opens the database's own client (psql, mysql, mariadb,
+  sqlcmd, isql, sqlite3, mongosh, redis-cli) in a terminal, already logged
+  in. Nothing to install on your computer.
+- **Duplicate**: a new database with the same settings and a copy of the
+  data, for example to keep "before the migration" next to "after".
+- **Memory limit** per database in its **Settings** (SQL Server needs at
+  least 2048 MB).
 - **Filter and list view**: with many databases, filter them by name,
-  engine, version or port, and switch the cards to a compact list.
+  engine, version or port, switch the cards to a compact list and move
+  them into the order you like.
 - **Ready-to-copy connection details**: host, port, user, password and
   connection strings (URL, JDBC, ADO.NET, Firebird, sqlcmd, MongoDB URI,
   StackExchange.Redis).
 - **Sample data** with accented letters (ü, é, ł, ß, €…) to catch encoding
   bugs: tables `customers` and `orders` and the view `v_customer_summary`
-  (collections and a view in MongoDB; Redis starts empty).
+  (collections and a view in MongoDB; hashes, lists, a set and a sorted set
+  in Redis).
 - **Your own scripts**: put `.sql` files (`.js` mongosh scripts for MongoDB)
   in a database's **Scripts** folder and
   they run in name order, after the sample data, when its data is created,

@@ -22,9 +22,10 @@ impl Engine for Redis {
             user: String::new(),
             password: defaults::PASSWORD.into(),
             admin_password: String::new(),
-            seed: false,
+            seed: true,
             lan_access: false,
             autostart: false,
+            memory_mb: 0,
         }
     }
 
@@ -33,7 +34,9 @@ impl Engine for Redis {
             Field::Version,
             Field::Port,
             Field::Password,
+            Field::Seed,
             Field::LanAccess,
+            Field::Memory,
             Field::Autostart,
         ]
     }
@@ -46,21 +49,20 @@ impl Engine for Redis {
         format!("redis:{}", s.version)
     }
 
-    fn services(&self, db: &Database, _ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {
+    fn services(&self, db: &Database, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {
         let s = &db.settings;
-        let password = compose::escape(&s.password);
+        let mut volumes = vec![compose::volume(&db.volumes()[0], "/data")];
+        if s.seed {
+            volumes.push(compose::bind(
+                &ctx.paths.seed_file(EngineId::Redis),
+                SEED,
+                true,
+            ));
+        }
         let service = compose::service(self.image(s))
             .with(
                 "command",
-                // The append-only file keeps every write, not only the last
-                // periodic dump, so a stop never loses data.
-                Yaml::strings([
-                    "redis-server",
-                    "--requirepass",
-                    password.as_str(),
-                    "--appendonly",
-                    "yes",
-                ]),
+                Yaml::strings(["sh", "-c", &start_script(s.seed)]),
             )
             // redis-cli reads the password from REDISCLI_AUTH: the health
             // check and `docker exec … redis-cli` need no -a.
@@ -69,10 +71,7 @@ impl Engine for Redis {
                 compose::environment([("REDISCLI_AUTH", s.password.as_str())]),
             )
             .with("ports", compose::ports(s, 6379))
-            .with(
-                "volumes",
-                Yaml::Seq(vec![compose::volume(&db.volumes()[0], "/data")]),
-            )
+            .with("volumes", Yaml::Seq(volumes))
             .with(
                 "healthcheck",
                 compose::healthcheck("redis-cli ping | grep -q PONG", 2, 30, 3),
@@ -86,6 +85,20 @@ impl Engine for Redis {
 
     fn custom_scripts(&self) -> bool {
         false
+    }
+
+    /// The seed is a list of redis-cli commands.
+    fn script_extension(&self) -> &'static str {
+        "redis"
+    }
+
+    fn seed_sql(&self) -> Option<&'static str> {
+        Some(include_str!("../../assets/seed/redis.redis"))
+    }
+
+    fn console_args(&self, db: &Database) -> Option<Vec<String>> {
+        // The password comes from REDISCLI_AUTH.
+        Some(super::console_exec(db.service(), &[], &["redis-cli"]))
     }
 
     fn connection(&self, db: &Database, _paths: &AppPaths) -> ConnectionInfo {
@@ -108,6 +121,36 @@ impl Engine for Redis {
                 ),
             )
     }
+}
+
+/// Where the seed is mounted.
+const SEED: &str = "/dbdock/seed.redis";
+
+/// Starts the server with a password and the append-only file (every write
+/// is kept, so a stop never loses data). On an empty volume, with `seed`,
+/// the sample data is loaded first by a server on a private port, which the
+/// health check does not see. The final server runs through the image's
+/// entrypoint, which hands the files to the `redis` user.
+fn start_script(seed: bool) -> String {
+    let load = if seed {
+        format!(
+            "if [ -z \"$$(ls -A /data)\" ]; then\n  \
+               redis-server --port 6380 --bind 127.0.0.1 --requirepass \"$$REDISCLI_AUTH\" \
+             --appendonly yes --dir /data &\n  \
+               until redis-cli -p 6380 ping 2>/dev/null | grep -q PONG; do sleep 0.2; done\n  \
+               echo \"DBDock: loading the sample data\"\n  \
+               redis-cli -p 6380 < {SEED} > /dev/null\n  \
+               redis-cli -p 6380 shutdown\n  \
+               wait\n\
+             fi\n"
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "set -e\n{load}exec docker-entrypoint.sh redis-server \
+         --requirepass \"$$REDISCLI_AUTH\" --appendonly yes\n"
+    )
 }
 
 #[cfg(test)]

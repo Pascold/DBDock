@@ -8,6 +8,8 @@ cancel = "Cancel"
 open_folder = "Open folder"
 
 [footer]
+stop_on_exit = "Stop databases on exit"
+stop_on_exit_hint = "When DBDock closes, all its databases are stopped so they do not use memory. The data stays."
 by = "by {author}"
 github = "GitHub"
 releases = "Releases"
@@ -45,6 +47,14 @@ error = "Error"
 license_required = "License required"
 
 [card]
+console = "Console"
+console_hint = "Open the command-line client (psql, mysql, sqlcmd, mongosh, redis-cli, …) in a terminal, logged in to this database. The database must run."
+duplicate = "Duplicate"
+duplicate_hint = "Add a copy of this database with the same settings and a copy of its data. It is stopped for the copy and starts again."
+move_up = "Move up"
+move_down = "Move down"
+move_earlier = "Move earlier"
+move_later = "Move later"
 autostart = "starts with DBDock"
 filter_hint = "Filter by name, engine, version or port"
 filter_clear = "Clear the filter (Esc)"
@@ -92,6 +102,7 @@ emulation_other = "x86-64 image: runs under emulation on this ARM computer (slow
 failed = "Failed ({names}): {error}"
 
 [op.running]
+duplicate = "Copying the data"
 start = "Starting"
 stop = "Stopping"
 restart = "Restarting"
@@ -103,6 +114,7 @@ save_snapshot = "Saving snapshot"
 restore_snapshot = "Restoring snapshot"
 
 [op.done]
+duplicate = "Data copied: {names}"
 start = "Started: {names}"
 stop = "Stopped: {names}"
 restart = "Restarted: {names}"
@@ -123,6 +135,7 @@ show_output = "Show output"
 dismiss = "Dismiss"
 
 [app]
+console_not_running = "Start {engine} first: the console connects to the running database."
 autostarting = "Starting with DBDock: {names}"
 no_config_dir = "Cannot determine the configuration folder; using ./DBDock."
 save_failed = "Cannot save settings: {error}"
@@ -156,6 +169,8 @@ install_engine = "Install Docker Engine on Linux"
 check_again = "Check again"
 
 [settings]
+memory_none = "no limit"
+memory_hint = "Most the container may use. Empty: no limit."
 autostart_label = "Start this database when DBDock opens"
 autostart_hint = "When DBDock opens and Docker is running, this database is started if it is not running yet. Choose only the ones you need every day."
 engine_id = "{engine} · id {id}"
@@ -180,6 +195,7 @@ eol = "EOL"
 eol_hint = "End of life: the vendor no longer releases fixes for this version, security fixes included. It still works and is fine for testing older applications, but should not be used in production."
 
 [settings.field]
+memory = "Memory limit"
 autostart = "Start with DBDock"
 name = "Name"
 version = "Version (image tag)"
@@ -193,6 +209,7 @@ seed = "Sample data"
 lan = "Network access"
 
 [issue]
+memory_too_low = "At least {min} MB, or empty for no limit."
 empty = "Required."
 invalid_port = "Enter a port between 1 and 65535."
 port_conflict = "Port already used by {engine}."
@@ -309,6 +326,8 @@ remove_failed = "Cannot remove {image}: {error}"
 shared_note = "Only images of the database engines are listed. Other projects on this computer may use the same images; Docker refuses to remove an image a container uses. Sizes include layers shared between versions."
 
 [databases]
+copy_name = "{name} (copy)"
+duplicated = "Database added: {name}"
 add_title = "Add database"
 add_intro = "Each database has its own container, port, data, scripts and snapshots, so you can run several versions or projects side by side."
 engine = "Engine"

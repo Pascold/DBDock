@@ -147,6 +147,28 @@ pub fn compose_args(file: &Path, args: &[&str]) -> Vec<String> {
     all
 }
 
+/// Command line for the terminal of this system: arguments with spaces,
+/// quotes or shell operators (`&`, `|`, `$`, ...) are quoted, in double
+/// quotes for cmd.exe and single quotes for sh, so passwords and scripts
+/// reach Docker unchanged.
+pub fn shell_command(args: &[String]) -> String {
+    const SPECIAL: [char; 15] = [
+        ' ', '"', '\'', '&', '|', '<', '>', '^', '(', ')', '%', '!', '$', ';', '*',
+    ];
+    std::iter::once("docker".to_owned())
+        .chain(args.iter().map(|a| {
+            if !a.is_empty() && !a.contains(SPECIAL) {
+                a.clone()
+            } else if cfg!(windows) {
+                format!("\"{}\"", a.replace('"', "\\\""))
+            } else {
+                format!("'{}'", a.replace('\'', "'\\''"))
+            }
+        }))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Printable command line (for logs and the "copy command" buttons).
 pub fn display_command(args: &[String]) -> String {
     std::iter::once("docker".to_owned())
@@ -286,6 +308,22 @@ pub fn check() -> DockerCheck {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shell_command_quotes_operators_for_the_terminal() {
+        let args: Vec<String> = ["exec", "-e", "PGPASSWORD=a&b|c", "postgres", "psql"]
+            .map(str::to_owned)
+            .into();
+        let quoted = if cfg!(windows) {
+            "\"PGPASSWORD=a&b|c\""
+        } else {
+            "'PGPASSWORD=a&b|c'"
+        };
+        assert_eq!(
+            shell_command(&args),
+            format!("docker exec -e {quoted} postgres psql")
+        );
+    }
 
     #[test]
     fn compose_args_select_project_file_and_profile() {

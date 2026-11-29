@@ -29,6 +29,7 @@ impl Engine for Sqlite {
             admin_password: String::new(),
             seed: true,
             lan_access: false,
+            memory_mb: 0,
             autostart: false,
         }
     }
@@ -114,6 +115,15 @@ impl Engine for Sqlite {
 
     fn seed_sql(&self) -> Option<&'static str> {
         Some(include_str!("../../assets/seed/sqlite.sql"))
+    }
+
+    fn console_args(&self, db: &Database) -> Option<Vec<String>> {
+        // The file name is a validated plain name, safe in the shell.
+        Some(super::run_args(
+            db.service(),
+            "/bin/sh",
+            "apk add --no-cache sqlite > /dev/null && exec sqlite3 /data/$DBDOCK_DB".into(),
+        ))
     }
 
     fn connection(&self, db: &Database, paths: &AppPaths) -> ConnectionInfo {

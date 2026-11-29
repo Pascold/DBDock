@@ -16,6 +16,52 @@ const MIN_CARD_WIDTH: f32 = 300.0;
 const CARD_FRAME: f32 = 26.0;
 const CARD_SPACING: f32 = 12.0;
 
+/// Direction of an [`ArrowButton`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Arrow {
+    Left,
+    Right,
+}
+
+/// Small button with a drawn chevron. The default fonts have no arrow
+/// glyphs, and a drawn shape stays sharp and follows the theme colours.
+struct ArrowButton(Arrow);
+
+impl egui::Widget for ArrowButton {
+    fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        let size = Vec2::splat(ui.spacing().interact_size.y);
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        if ui.is_rect_visible(rect) {
+            let visuals = ui.style().interact(&response);
+            if response.hovered() && ui.is_enabled() {
+                ui.painter()
+                    .rect_filled(rect, visuals.corner_radius, visuals.bg_fill);
+            }
+            let color = if ui.is_enabled() {
+                visuals.fg_stroke.color
+            } else {
+                ui.visuals().weak_text_color().gamma_multiply(0.5)
+            };
+            let c = rect.center();
+            let (w, h) = (rect.width() * 0.14, rect.height() * 0.24);
+            let points = match self.0 {
+                Arrow::Left => [
+                    c + Vec2::new(w, -h),
+                    c + Vec2::new(-w, 0.0),
+                    c + Vec2::new(w, h),
+                ],
+                Arrow::Right => [
+                    c + Vec2::new(-w, -h),
+                    c + Vec2::new(w, 0.0),
+                    c + Vec2::new(-w, h),
+                ],
+            };
+            ui.painter().line(points.to_vec(), Stroke::new(1.8, color));
+        }
+        response
+    }
+}
+
 pub fn status_text(status: EngineStatus) -> &'static str {
     match status {
         EngineStatus::NotCreated => t("status.not_created"),
@@ -280,6 +326,14 @@ impl DbDockApp {
                     t("card.settings"),
                     Action::OpenSettings(key.clone()),
                 );
+                if engine.console_args(db).is_some() {
+                    item(
+                        ui,
+                        self.console_ready(db),
+                        t("card.console"),
+                        Action::OpenConsole(key.clone()),
+                    );
+                }
                 if id != EngineId::Sqlite {
                     item(
                         ui,
@@ -324,6 +378,26 @@ impl DbDockApp {
                         Action::OpenSnapshots(key.clone()),
                     );
                 }
+                item(
+                    ui,
+                    !busy && self.config.can_add(id),
+                    t("card.duplicate"),
+                    Action::DuplicateDatabase(key.clone()),
+                );
+                ui.separator();
+                let (first, last) = self.edges(key);
+                item(
+                    ui,
+                    !first,
+                    t("card.move_up"),
+                    Action::MoveDatabase(key.clone(), -1),
+                );
+                item(
+                    ui,
+                    !last,
+                    t("card.move_down"),
+                    Action::MoveDatabase(key.clone(), 1),
+                );
                 ui.separator();
                 item(
                     ui,
@@ -378,6 +452,22 @@ impl DbDockApp {
                             .on_hover_text(t("card.enabled"));
                         if toggle.changed() {
                             actions.push(Action::SetEnabled(key.clone(), enabled));
+                        }
+                        // Right to left: later first.
+                        let (first, last) = self.edges(key);
+                        if ui
+                            .add_enabled(!last, ArrowButton(Arrow::Right))
+                            .on_hover_text(t("card.move_later"))
+                            .clicked()
+                        {
+                            actions.push(Action::MoveDatabase(key.clone(), 1));
+                        }
+                        if ui
+                            .add_enabled(!first, ArrowButton(Arrow::Left))
+                            .on_hover_text(t("card.move_earlier"))
+                            .clicked()
+                        {
+                            actions.push(Action::MoveDatabase(key.clone(), -1));
                         }
                     });
                 });
@@ -518,6 +608,18 @@ impl DbDockApp {
                     {
                         actions.push(Action::CopyConnection(key.clone()));
                     }
+                    if engine.console_args(db).is_some()
+                        && ui
+                            .add_enabled(
+                                self.console_ready(db),
+                                egui::Button::new(t("card.console")),
+                            )
+                            .on_hover_text(t("card.console_hint"))
+                            .on_disabled_hover_text(t("card.console_hint"))
+                            .clicked()
+                    {
+                        actions.push(Action::OpenConsole(key.clone()));
+                    }
                     if ui
                         .add_enabled(status.is_created(), egui::Button::new(t("card.logs")))
                         .clicked()
@@ -560,6 +662,16 @@ impl DbDockApp {
                             .clicked()
                     {
                         actions.push(Action::OpenSnapshots(key.clone()));
+                    }
+                    if ui
+                        .add_enabled(
+                            !busy && self.config.can_add(id),
+                            egui::Button::new(t("card.duplicate")),
+                        )
+                        .on_hover_text(t("card.duplicate_hint"))
+                        .clicked()
+                    {
+                        actions.push(Action::DuplicateDatabase(key.clone()));
                     }
                     if ui
                         .add_enabled(
@@ -701,6 +813,28 @@ fn emulation_warning() -> &'static str {
 }
 
 impl DbDockApp {
+    /// True if the console of `db` can open: its server runs (SQLite: the
+    /// file exists).
+    fn console_ready(&self, db: &Database) -> bool {
+        let status = self.status(&db.id);
+        if self.running_op(&db.id).is_some() {
+            return false;
+        }
+        match db.engine {
+            EngineId::Sqlite => status == EngineStatus::Healthy,
+            _ => status.is_up(),
+        }
+    }
+
+    /// Whether database `id` is the first and the last in the list.
+    fn edges(&self, id: &str) -> (bool, bool) {
+        let list = &self.config.databases;
+        (
+            list.first().is_some_and(|db| db.id == id),
+            list.last().is_some_and(|db| db.id == id),
+        )
+    }
+
     /// "48 MB · 2 snapshots, 110 MB" for the status line of a card.
     fn usage_text(&self, id: &str) -> Option<String> {
         use crate::snapshots::format_size;

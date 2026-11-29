@@ -22,6 +22,7 @@ impl Engine for MariaDb {
             seed: true,
             lan_access: false,
             autostart: false,
+            memory_mb: 0,
         }
     }
 
@@ -35,6 +36,7 @@ impl Engine for MariaDb {
             Field::AdminPassword,
             Field::Seed,
             Field::LanAccess,
+            Field::Memory,
             Field::Autostart,
         ]
     }
@@ -105,6 +107,15 @@ impl Engine for MariaDb {
 
     fn seed_sql(&self) -> Option<&'static str> {
         Some(include_str!("../../assets/seed/mariadb.sql"))
+    }
+
+    fn console_args(&self, db: &Database) -> Option<Vec<String>> {
+        let s = &db.settings;
+        Some(super::console_exec(
+            db.service(),
+            &[("MYSQL_PWD", &s.password)],
+            &["mariadb", "-u", &s.user, &s.database],
+        ))
     }
 
     fn connection(&self, db: &Database, _paths: &AppPaths) -> ConnectionInfo {

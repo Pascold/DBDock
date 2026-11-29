@@ -32,6 +32,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name, engine, version or port (Esc clears it). **Cards / List** switches
   to a compact list with one row per database: status, start or stop,
   connection, copy, and the rest in the "…" menu. The choice is saved.
+- **Console** on every card: opens the database's command-line client
+  (psql, mysql, mariadb, sqlcmd, isql, sqlite3, mongosh, redis-cli) inside
+  its container in a new terminal, logged in to the database.
+- **Duplicate** adds a database with the same settings (its own id and a
+  free port) right after the original and copies the data into it through
+  a snapshot, which stays in the copy's snapshots.
+- Databases can be moved earlier or later (arrows on the card, menu in the
+  list); the order is saved.
+- **Stop databases on exit**, in the status bar: closing DBDock stops all
+  its databases.
+- **Memory limit** per database in Settings (`mem_limit`), at least 256 MB
+  and 2048 MB for SQL Server; empty means no limit.
+- Redis loads sample data on a new volume: customers and orders as hashes,
+  order lists, a set of cities and a sorted set of order totals. It can be
+  switched off in Settings.
 
 ### Changed
 

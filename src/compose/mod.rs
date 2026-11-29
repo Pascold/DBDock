@@ -60,7 +60,10 @@ pub fn generate(config: &AppConfig, ctx: &ComposeContext<'_>) -> String {
     let mut services = Yaml::map();
     let mut volumes = Yaml::map();
     for db in enabled(config) {
-        for (name, service) in db.engine.engine().services(db, ctx) {
+        for (name, mut service) in db.engine.engine().services(db, ctx) {
+            if name == db.service() && db.settings.memory_mb > 0 {
+                service.insert("mem_limit", format!("{}m", db.settings.memory_mb));
+            }
             services.insert(name, service);
         }
         for volume in db.volumes().into_iter().chain(db.kept_volumes()) {
@@ -268,6 +271,7 @@ mod tests {
         let ms = settings(&mut config, EngineId::MsSql);
         ms.version = "2025-latest".into();
         ms.admin_password = "Str0ng#Pass".into();
+        ms.memory_mb = 2048;
         ms.seed = false;
         settings(&mut config, EngineId::MariaDb).enabled = false;
         settings(&mut config, EngineId::InterBase).enabled = true;

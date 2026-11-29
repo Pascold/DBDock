@@ -8,6 +8,8 @@ cancel = "Anuluj"
 open_folder = "Otwórz folder"
 
 [footer]
+stop_on_exit = "Zatrzymuj bazy przy zamykaniu"
+stop_on_exit_hint = "Gdy zamkniesz DBDock, wszystkie jego bazy zostaną zatrzymane i nie zajmą pamięci. Dane zostają."
 by = "autor: {author}"
 github = "GitHub"
 releases = "Wydania"
@@ -45,6 +47,14 @@ error = "Błąd"
 license_required = "Brak licencji"
 
 [card]
+console = "Konsola"
+console_hint = "Otwórz w terminalu klienta wiersza poleceń (psql, mysql, sqlcmd, mongosh, redis-cli, …) zalogowanego do tej bazy. Baza musi działać."
+duplicate = "Duplikuj"
+duplicate_hint = "Dodaj kopię tej bazy z tymi samymi ustawieniami i kopią danych. Na czas kopiowania baza jest zatrzymywana i potem startuje ponownie."
+move_up = "Przesuń w górę"
+move_down = "Przesuń w dół"
+move_earlier = "Przesuń wcześniej"
+move_later = "Przesuń dalej"
 autostart = "startuje z DBDock"
 filter_hint = "Filtruj po nazwie, silniku, wersji albo porcie"
 filter_clear = "Wyczyść filtr (Esc)"
@@ -92,6 +102,7 @@ emulation_other = "Obraz x86-64: działa w emulacji na tym komputerze ARM (wolni
 failed = "Błąd ({names}): {error}"
 
 [op.running]
+duplicate = "Kopiowanie danych"
 start = "Uruchamianie"
 stop = "Zatrzymywanie"
 restart = "Restartowanie"
@@ -103,6 +114,7 @@ save_snapshot = "Zapisywanie kopii"
 restore_snapshot = "Przywracanie kopii"
 
 [op.done]
+duplicate = "Dane skopiowane: {names}"
 start = "Uruchomiono: {names}"
 stop = "Zatrzymano: {names}"
 restart = "Zrestartowano: {names}"
@@ -123,6 +135,7 @@ show_output = "Pokaż wyjście"
 dismiss = "Zamknij"
 
 [app]
+console_not_running = "Najpierw uruchom {engine}: konsola łączy się z działającą bazą."
 autostarting = "Uruchamiam razem z DBDock: {names}"
 no_config_dir = "Nie można ustalić folderu konfiguracji; używam ./DBDock."
 save_failed = "Nie można zapisać ustawień: {error}"
@@ -156,6 +169,8 @@ install_engine = "Zainstaluj Docker Engine na Linuksie"
 check_again = "Sprawdź ponownie"
 
 [settings]
+memory_none = "bez limitu"
+memory_hint = "Najwięcej, ile może zająć kontener. Puste: bez limitu."
 autostart_label = "Uruchamiaj tę bazę przy starcie DBDock"
 autostart_hint = "Gdy DBDock się otworzy, a Docker działa, ta baza zostanie uruchomiona, jeśli jeszcze nie działa. Wybierz tylko te, których potrzebujesz na co dzień."
 engine_id = "{engine} · id {id}"
@@ -180,6 +195,7 @@ eol = "EOL"
 eol_hint = "End of Life (koniec wsparcia): producent nie wydaje już poprawek dla tej wersji, także poprawek bezpieczeństwa. Wersja nadal działa i nadaje się do testów starszych aplikacji, ale nie do użytku produkcyjnego."
 
 [settings.field]
+memory = "Limit pamięci"
 autostart = "Uruchamiaj z DBDock"
 name = "Nazwa"
 version = "Wersja (tag obrazu)"
@@ -193,6 +209,7 @@ seed = "Dane testowe"
 lan = "Dostęp z sieci"
 
 [issue]
+memory_too_low = "Co najmniej {min} MB albo puste, czyli bez limitu."
 empty = "Pole wymagane."
 invalid_port = "Podaj port od 1 do 65535."
 port_conflict = "Port jest już używany przez: {engine}."
@@ -309,6 +326,8 @@ remove_failed = "Nie udało się usunąć {image}: {error}"
 shared_note = "Lista zawiera tylko obrazy silników baz. Inne projekty na tym komputerze mogą używać tych samych obrazów; Docker nie usunie obrazu, którego używa kontener. Rozmiary obejmują warstwy wspólne dla kilku wersji."
 
 [databases]
+copy_name = "{name} (kopia)"
+duplicated = "Dodano bazę: {name}"
 add_title = "Dodaj bazę"
 add_intro = "Każda baza ma własny kontener, port, dane, skrypty i kopie, więc kilka wersji albo projektów może działać obok siebie."
 engine = "Silnik"

@@ -110,6 +110,7 @@ pub enum Field {
     AdminPassword,
     Seed,
     LanAccess,
+    Memory,
     Autostart,
 }
 
@@ -210,6 +211,18 @@ pub trait Engine: Sync {
     /// existing database right now ("Run now"), if the engine can.
     fn run_scripts_args(&self, _db: &Database) -> Option<Vec<String>> {
         None
+    }
+
+    /// `docker compose` arguments that open the engine's command-line client
+    /// in its container, logged in to the database (the "Console" button).
+    /// Servers must run; SQLite gets a one-off container.
+    fn console_args(&self, _db: &Database) -> Option<Vec<String>> {
+        None
+    }
+
+    /// Smallest memory limit (MiB) the server starts with.
+    fn min_memory_mb(&self) -> u32 {
+        256
     }
 
     /// Extra files written next to the seeds (`(file name, contents)`).
@@ -362,6 +375,19 @@ pub(crate) fn run_args(service: &str, shell: &str, script: String) -> Vec<String
     .into_iter()
     .chain([script])
     .collect()
+}
+
+/// `exec [-e NAME=value…] <service> <command…>`: an interactive client in
+/// the running server.
+pub(crate) fn console_exec(service: &str, env: &[(&str, &str)], command: &[&str]) -> Vec<String> {
+    let mut args = vec!["exec".to_owned()];
+    for (name, value) in env {
+        args.push("-e".to_owned());
+        args.push(format!("{name}={value}"));
+    }
+    args.push(service.to_owned());
+    args.extend(command.iter().map(|s| (*s).to_owned()));
+    args
 }
 
 /// Files of the init folder that came from the user's scripts.

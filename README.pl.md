@@ -38,15 +38,25 @@ masz go zainstalowanego.
   zresetować bazę, lub uruchomić od razu wszystkie włączone. Status na żywo
   (Gotowa, Uruchamianie, Zatrzymana, ...) z healthchecków kontenerów.
 - **Uruchamianie z DBDock**: zaznacz je w **Ustawieniach** bazy, a ta baza
-  wystartuje przy każdym otwarciu DBDock.
+  wystartuje przy każdym otwarciu DBDock. **Zatrzymuj bazy przy zamykaniu**
+  na pasku stanu zatrzymuje je, gdy zamykasz DBDock.
+- **Konsola**: otwiera w terminalu klienta danej bazy (psql, mysql, mariadb,
+  sqlcmd, isql, sqlite3, mongosh, redis-cli), od razu zalogowanego. Nie
+  trzeba niczego instalować na komputerze.
+- **Duplikuj**: nowa baza z tymi samymi ustawieniami i kopią danych, na
+  przykład żeby mieć „przed migracją” obok „po migracji”.
+- **Limit pamięci** dla każdej bazy w jej **Ustawieniach** (SQL Server
+  potrzebuje co najmniej 2048 MB).
 - **Filtr i widok listy**: przy wielu bazach filtruj je po nazwie, silniku,
-  wersji albo porcie i przełącz karty na kompaktową listę.
+  wersji albo porcie, przełącz karty na kompaktową listę i ustaw bazy
+  w wybranej kolejności.
 - **Dane połączenia gotowe do skopiowania**: host, port, użytkownik, hasło
   i connection stringi (URL, JDBC, ADO.NET, Firebird, sqlcmd, MongoDB URI,
   StackExchange.Redis).
 - **Dane testowe** ze znakami diakrytycznymi (ü, é, ł, ß, €…), które
   wyłapują błędy kodowania: tabele `customers` i `orders` oraz widok
-  `v_customer_summary` (kolekcje i widok w MongoDB; Redis startuje pusty).
+  `v_customer_summary` (kolekcje i widok w MongoDB; hashe, listy, zbiór
+  i zbiór sortowany w Redisie).
 - **Własne skrypty**: wrzuć pliki `.sql` (skrypty mongosh `.js` dla MongoDB)
   do folderu **Skrypty** danej bazy, a
   wykonają się w kolejności nazw, po danych testowych, przy tworzeniu jej

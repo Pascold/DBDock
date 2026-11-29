@@ -56,6 +56,7 @@ impl Engine for InterBase {
             seed: false,
             lan_access: false,
             autostart: false,
+            memory_mb: 0,
         }
     }
 
@@ -66,6 +67,7 @@ impl Engine for InterBase {
             Field::Database,
             Field::AdminPassword,
             Field::LanAccess,
+            Field::Memory,
             Field::Autostart,
         ]
     }
@@ -131,6 +133,21 @@ impl Engine for InterBase {
 
     fn amd64_only(&self) -> bool {
         true
+    }
+
+    fn console_args(&self, db: &Database) -> Option<Vec<String>> {
+        // Starts without a database: the user connects or creates one.
+        Some(super::console_exec(
+            db.service(),
+            &[],
+            &[
+                ISQL,
+                "-user",
+                "SYSDBA",
+                "-password",
+                &db.settings.admin_password,
+            ],
+        ))
     }
 
     fn connection(&self, db: &Database, _paths: &AppPaths) -> ConnectionInfo {

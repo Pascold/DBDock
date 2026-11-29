@@ -22,6 +22,7 @@ impl Engine for Postgres {
             seed: true,
             lan_access: false,
             autostart: false,
+            memory_mb: 0,
         }
     }
 
@@ -34,6 +35,7 @@ impl Engine for Postgres {
             Field::Password,
             Field::Seed,
             Field::LanAccess,
+            Field::Memory,
             Field::Autostart,
         ]
     }
@@ -105,6 +107,15 @@ impl Engine for Postgres {
 
     fn seed_sql(&self) -> Option<&'static str> {
         Some(include_str!("../../assets/seed/postgres.sql"))
+    }
+
+    fn console_args(&self, db: &Database) -> Option<Vec<String>> {
+        let s = &db.settings;
+        Some(super::console_exec(
+            db.service(),
+            &[("PGPASSWORD", &s.password)],
+            &["psql", "-U", &s.user, "-d", &s.database],
+        ))
     }
 
     fn connection(&self, db: &Database, _paths: &AppPaths) -> ConnectionInfo {

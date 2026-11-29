@@ -1,0 +1,23 @@
+HSET customer:1 first_name "Zoë" last_name "Müller" email "zoe@example.com" city "Zürich" notes "UTF-8 test: Zażółć gęślą jaźń · Straße · Ærøskøbing · €"
+HSET customer:2 first_name "Emma" last_name "Johnson" email "emma@example.com" city "London"
+HSET customer:3 first_name "José" last_name "García" email "jose@example.com" city "Madrid" notes "Regular customer"
+HSET customer:4 first_name "Łukasz" last_name "Nowak-Kowalski" email "lukasz@example.com" city "Kraków"
+HSET customer:5 first_name "Chloé" last_name "Dubois" email "chloe@example.com" city "Paris" notes "Pays by bank transfer"
+HSET order:1 customer_id 1 product "Paperback novel" quantity 1 price 39.99 order_date 2024-01-15
+HSET order:2 customer_id 1 product "Gel pen" quantity 10 price 2.50 order_date 2024-02-03
+HSET order:3 customer_id 2 product "Coffee beans 1 kg" quantity 2 price 64.90 order_date 2024-02-11
+HSET order:4 customer_id 3 product "Wireless headphones" quantity 1 price 249.00 order_date 2024-03-01
+HSET order:5 customer_id 4 product "Squared notebook" quantity 5 price 4.20 order_date 2024-03-07
+HSET order:6 customer_id 5 product "Bath towel" quantity 3 price 29.99 order_date 2024-03-20
+HSET order:7 customer_id 2 product "Green tea" quantity 4 price 12.75 order_date 2024-04-02
+HSET order:8 customer_id 3 product "Teaspoons" quantity 6 price 7.10 order_date 2024-04-18
+RPUSH customer:1:orders order:1 order:2
+RPUSH customer:2:orders order:3 order:7
+RPUSH customer:3:orders order:4 order:8
+RPUSH customer:4:orders order:5
+RPUSH customer:5:orders order:6
+SADD cities "Zürich" "London" "Madrid" "Kraków" "Paris"
+ZADD customers:by_total 64.99 customer:1 180.80 customer:2 291.60 customer:3 21.00 customer:4 89.97 customer:5
+SET greeting "Zażółć gęślą jaźń · Grüß Gott · €"
+SET counter:visits 42
+SET session:demo "expires in an hour" EX 3600

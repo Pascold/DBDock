@@ -20,6 +20,8 @@ pub struct SettingsDraft {
     original_name: String,
     original: EngineSettings,
     port_text: String,
+    /// Memory limit as typed; empty means no limit.
+    memory_text: String,
     show_password: bool,
     show_admin_password: bool,
     /// Cached result of the last port probe: (port, free).
@@ -49,6 +51,7 @@ impl SettingsDraft {
             original_name: db.name.clone(),
             original: db.settings.clone(),
             port_text: db.settings.port.to_string(),
+            memory_text: memory_text(db.settings.memory_mb),
             show_password: false,
             show_admin_password: false,
             port_probe: None,
@@ -155,6 +158,7 @@ impl SettingsDraft {
                         self.settings.port = previous.port;
                         self.settings.autostart = previous.autostart;
                         self.port_text = self.settings.port.to_string();
+                        self.memory_text = memory_text(self.settings.memory_mb);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let can_save = changed && !has_errors;
@@ -275,6 +279,26 @@ impl SettingsDraft {
                 Field::Seed => {
                     ui.checkbox(&mut self.settings.seed, t("settings.seed_label"));
                 }
+                Field::Memory => {
+                    ui.horizontal(|ui| {
+                        let response = ui.add(
+                            egui::TextEdit::singleline(&mut self.memory_text)
+                                .hint_text(t("settings.memory_none"))
+                                .desired_width(80.0),
+                        );
+                        if response.changed() {
+                            // Unreadable text counts as too low, so it shows an error.
+                            let text = self.memory_text.trim();
+                            self.settings.memory_mb = if text.is_empty() {
+                                0
+                            } else {
+                                text.parse().unwrap_or(1)
+                            };
+                        }
+                        ui.label("MB");
+                    });
+                    ui.label(RichText::new(t("settings.memory_hint")).weak().small());
+                }
                 Field::Autostart => {
                     ui.checkbox(&mut self.settings.autostart, t("settings.autostart_label"))
                         .on_hover_text(t("settings.autostart_hint"));
@@ -336,6 +360,7 @@ fn field_label(id: EngineId, field: Field) -> String {
         Field::Seed => t("settings.field.seed").into(),
         Field::LanAccess => t("settings.field.lan").into(),
         Field::Autostart => t("settings.field.autostart").into(),
+        Field::Memory => t("settings.field.memory").into(),
     }
 }
 
@@ -352,5 +377,15 @@ pub fn issue_text(issue: &Issue) -> String {
         Problem::InvalidFileName => t("issue.invalid_file_name").into(),
         Problem::InvalidTag => t("issue.invalid_tag").into(),
         Problem::ReservedUser => t("issue.reserved_user").into(),
+        Problem::MemoryTooLow(min) => tf("issue.memory_too_low", &[("min", min)]),
+    }
+}
+
+/// The memory field shows nothing for "no limit".
+fn memory_text(memory_mb: u32) -> String {
+    if memory_mb == 0 {
+        String::new()
+    } else {
+        memory_mb.to_string()
     }
 }

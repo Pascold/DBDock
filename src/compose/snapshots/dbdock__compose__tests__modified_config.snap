@@ -79,6 +79,7 @@ services:
       timeout: "10s"
       retries: 60
       start_period: "15s"
+    mem_limit: "2048m"
   mssql-init:
     image: "mcr.microsoft.com/mssql/server:2025-latest"
     platform: "linux/amd64"
@@ -217,11 +218,9 @@ services:
   redis:
     image: "redis:8.2"
     command:
-      - "redis-server"
-      - "--requirepass"
-      - "tester123"
-      - "--appendonly"
-      - "yes"
+      - "sh"
+      - "-c"
+      - "set -e\nif [ -z \"$$(ls -A /data)\" ]; then\n  redis-server --port 6380 --bind 127.0.0.1 --requirepass \"$$REDISCLI_AUTH\" --appendonly yes --dir /data &\n  until redis-cli -p 6380 ping 2>/dev/null | grep -q PONG; do sleep 0.2; done\n  echo \"DBDock: loading the sample data\"\n  redis-cli -p 6380 < /dbdock/seed.redis > /dev/null\n  redis-cli -p 6380 shutdown\n  wait\nfi\nexec docker-entrypoint.sh redis-server --requirepass \"$$REDISCLI_AUTH\" --appendonly yes\n"
     environment:
       REDISCLI_AUTH: "tester123"
     ports:
@@ -230,6 +229,10 @@ services:
       - type: "volume"
         source: "redis-data"
         target: "/data"
+      - type: "bind"
+        source: "/home/tester/.config/dbdock/seed/redis.redis"
+        target: "/dbdock/seed.redis"
+        read_only: true
     healthcheck:
       test:
         - "CMD-SHELL"

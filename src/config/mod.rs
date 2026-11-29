@@ -98,6 +98,9 @@ pub struct EngineSettings {
     /// network can connect. Off by default: only this computer can.
     #[serde(default)]
     pub lan_access: bool,
+    /// Memory limit of the server container in MiB (0: no limit).
+    #[serde(default)]
+    pub memory_mb: u32,
     /// Start this database when DBDock opens (and Docker is running).
     #[serde(default)]
     pub autostart: bool,
@@ -202,6 +205,9 @@ pub struct AppConfig {
     /// Save a snapshot of the data before "Reset data".
     #[serde(default = "default_true")]
     pub snapshot_before_reset: bool,
+    /// Stop all databases when DBDock closes.
+    #[serde(default)]
+    pub stop_on_exit: bool,
     /// Ids of removed databases. They are never given out again, so a new
     /// database cannot pick up data or snapshots that were kept.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -220,6 +226,7 @@ impl Default for AppConfig {
             interbase_licensed: false,
             check_updates: true,
             snapshot_before_reset: true,
+            stop_on_exit: false,
             retired: Vec::new(),
             databases: EngineId::ALL.map(Database::first).to_vec(),
         }
@@ -292,6 +299,39 @@ impl AppConfig {
             }
         }
         db
+    }
+
+    /// A new database with the settings of `id` (its own id and a free
+    /// port), named `name`. Its data is copied separately.
+    pub fn duplicate(&self, id: &str, name: String) -> Option<Database> {
+        let source = self.database(id)?;
+        if !self.can_add(source.engine) {
+            return None;
+        }
+        let mut db = self.new_database(source.engine);
+        let port = db.settings.port;
+        db.settings = source.settings.clone();
+        db.settings.port = port;
+        db.settings.enabled = true;
+        db.settings.autostart = false;
+        db.name = name;
+        Some(db)
+    }
+
+    /// Moves database `id` one place earlier (`-1`) or later (`1`).
+    /// Returns false if it is already first or last.
+    pub fn move_database(&mut self, id: &str, step: isize) -> bool {
+        let Some(index) = self.databases.iter().position(|db| db.id == id) else {
+            return false;
+        };
+        let Some(target) = index.checked_add_signed(step) else {
+            return false;
+        };
+        if target >= self.databases.len() {
+            return false;
+        }
+        self.databases.swap(index, target);
+        true
     }
 
     /// Removes a database from the list; its id is never used again.
@@ -783,5 +823,36 @@ mod tests {
         assert!(!a.credentials_differ(&b));
         b.password = "other".into();
         assert!(a.credentials_differ(&b));
+    }
+
+    #[test]
+    fn duplicate_copies_settings_with_its_own_id_and_port() {
+        let mut config = AppConfig::default();
+        let pg = config.database_mut("postgres").unwrap();
+        pg.settings.version = "13".into();
+        pg.settings.password = "secret".into();
+        pg.settings.autostart = true;
+        let copy = config.duplicate("postgres", "Copy".into()).unwrap();
+        assert_eq!(copy.id, "postgres-2");
+        assert_eq!(copy.name, "Copy");
+        assert_eq!(copy.settings.port, 5433);
+        assert_eq!(copy.settings.version, "13");
+        assert_eq!(copy.settings.password, "secret");
+        assert!(!copy.settings.autostart);
+        // One InterBase only.
+        assert!(config.duplicate("interbase", "x".into()).is_none());
+        assert!(config.duplicate("nope", "x".into()).is_none());
+    }
+
+    #[test]
+    fn databases_move_within_the_list() {
+        let mut config = AppConfig::default();
+        assert!(!config.move_database("postgres", -1));
+        assert!(config.move_database("postgres", 1));
+        assert_eq!(config.databases[0].id, "mariadb");
+        assert_eq!(config.databases[1].id, "postgres");
+        let last = config.databases.last().unwrap().id.clone();
+        assert!(!config.move_database(&last, 1));
+        assert!(!config.move_database("nope", 1));
     }
 }

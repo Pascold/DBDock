@@ -120,6 +120,13 @@ pub enum Action {
     ConfirmRemove(DbId),
     /// Remove a database; with `true` also its data, scripts and snapshots.
     RemoveDatabase(DbId, bool),
+    /// A new database with the settings and a copy of the data of this one.
+    DuplicateDatabase(DbId),
+    /// Move a database one place earlier (-1) or later (1).
+    MoveDatabase(DbId, isize),
+    /// Open the command-line client of a database in a terminal.
+    OpenConsole(DbId),
+    SetStopOnExit(bool),
 }
 
 pub struct DbDockApp {
@@ -629,6 +636,17 @@ impl DbDockApp {
                 i18n::set_language(language);
                 self.save_config();
             }
+            Action::DuplicateDatabase(id) => self.duplicate_database(&id),
+            Action::MoveDatabase(id, step) => {
+                if self.config.move_database(&id, step) {
+                    self.save_config();
+                }
+            }
+            Action::OpenConsole(id) => self.open_console(&id),
+            Action::SetStopOnExit(stop) => {
+                self.config.stop_on_exit = stop;
+                self.save_config();
+            }
             Action::SetView(view) => {
                 self.config.view = view;
                 self.save_config();
@@ -715,6 +733,106 @@ impl DbDockApp {
         // Show the new card's settings: name, port and passwords.
         if let Some(db) = self.db(&id) {
             self.settings = Some(SettingsDraft::new(db));
+        }
+    }
+
+    /// Adds a database with the settings of `id` right after it and copies
+    /// the data into it (through a snapshot kept in the new database's
+    /// snapshots). The original is stopped for the copy and starts again,
+    /// and the copy then runs too.
+    fn duplicate_database(&mut self, id: &str) {
+        let Some(source) = self.db(id).cloned() else {
+            return;
+        };
+        let name = tf("databases.copy_name", &[("name", &source.name)]);
+        let Some(copy) = self.config.duplicate(id, name) else {
+            self.toasts.info(t("databases.only_one"));
+            return;
+        };
+        if self.running_op(id).is_some() {
+            self.toasts
+                .info(tf("app.busy", &[("engine", &source.name)]));
+            return;
+        }
+        let has_data = self.status(id).is_created();
+        let index = self
+            .config
+            .databases
+            .iter()
+            .position(|db| db.id == id)
+            .map_or(self.config.databases.len(), |i| i + 1);
+        let copy_id = copy.id.clone();
+        let display = copy.name.clone();
+        self.config.databases.insert(index, copy.clone());
+        self.save_config();
+        self.update_statuses();
+        self.toasts
+            .success(tf("databases.duplicated", &[("name", &display)]));
+        if !has_data {
+            if !self.any_running() {
+                self.write_compose();
+            }
+            return;
+        }
+        let version = crate::docker::status::data_version(&source, &self.containers);
+        let snapshot = match crate::snapshots::prepare(&self.paths, &copy, &version, false) {
+            Ok(snapshot) => snapshot,
+            Err(e) => {
+                self.toasts.error(tf(
+                    "app.create_dir_failed",
+                    &[
+                        ("path", &self.paths.snapshots_dir(&copy_id).display()),
+                        ("error", &e),
+                    ],
+                ));
+                return;
+            }
+        };
+        let owner = ComposeContext::for_host(&self.paths).owner;
+        let was_up = self.server_up(id);
+        let mut commands =
+            crate::snapshots::save_commands(&self.paths, &source, &snapshot, was_up, true, owner);
+        commands.extend(crate::snapshots::restore_commands(
+            &self.paths,
+            &copy,
+            &snapshot,
+            was_up,
+            owner,
+        ));
+        self.begin_op(
+            OpKind::Duplicate,
+            vec![id.to_owned(), copy_id],
+            None,
+            Some(commands),
+        );
+    }
+
+    /// Opens the command-line client of `id` in a new terminal window.
+    fn open_console(&mut self, id: &str) {
+        let Some(db) = self.db(id) else {
+            return;
+        };
+        let Some(args) = db.engine.engine().console_args(db) else {
+            return;
+        };
+        let ready = match db.engine {
+            EngineId::Sqlite => self.status(id) == EngineStatus::Healthy,
+            _ => self.status(id).is_up(),
+        };
+        if !ready {
+            let name = db.name.clone();
+            self.toasts
+                .info(tf("app.console_not_running", &[("engine", &name)]));
+            return;
+        }
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let command = crate::docker::shell_command(&crate::docker::compose_args(
+            &self.paths.compose_file(),
+            &args,
+        ));
+        if let Err(e) = crate::terminal::open_with_command(&command) {
+            self.toasts
+                .error(tf("app.terminal_failed", &[("error", &e)]));
         }
     }
 
@@ -1300,6 +1418,21 @@ impl eframe::App for DbDockApp {
         false
     }
 
+    /// With "Stop databases on exit", asks Docker to stop the project. The
+    /// command keeps running after DBDock has closed.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        let ready = self
+            .docker_check
+            .as_ref()
+            .is_some_and(DockerCheck::is_ready);
+        if self.config.stop_on_exit && ready {
+            let args = crate::docker::compose_args(&self.paths.compose_file(), &["stop"]);
+            if let Err(e) = crate::docker::docker_command().args(&args).spawn() {
+                eprintln!("DBDock: could not stop the databases: {e}");
+            }
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.process_events();
         let ctx = ui.ctx().clone();
@@ -1371,6 +1504,7 @@ pub(crate) fn kind_text(kind: OpKind) -> &'static str {
         OpKind::RunScripts => "op.running.run_scripts",
         OpKind::SaveSnapshot => "op.running.save_snapshot",
         OpKind::RestoreSnapshot => "op.running.restore_snapshot",
+        OpKind::Duplicate => "op.running.duplicate",
     })
 }
 
@@ -1386,6 +1520,7 @@ fn done_key(kind: OpKind) -> &'static str {
         OpKind::RunScripts => "op.done.run_scripts",
         OpKind::SaveSnapshot => "op.done.save_snapshot",
         OpKind::RestoreSnapshot => "op.done.restore_snapshot",
+        OpKind::Duplicate => "op.done.duplicate",
     }
 }
 

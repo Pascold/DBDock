@@ -39,6 +39,8 @@ pub enum Problem {
     InvalidTag,
     /// MySQL/MariaDB create `root` themselves; it cannot be the app user.
     ReservedUser,
+    /// Memory limit below what the server needs to start (the minimum, MiB).
+    MemoryTooLow(u32),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,6 +128,12 @@ pub fn validate_engine(
                     push(field, problem);
                 } else if id == EngineId::MsSql && !mssql_password_ok(&settings.admin_password) {
                     push(field, Problem::WeakMssqlPassword);
+                }
+            }
+            Field::Memory => {
+                let min = engine.min_memory_mb();
+                if settings.memory_mb != 0 && settings.memory_mb < min {
+                    push(field, Problem::MemoryTooLow(min));
                 }
             }
             Field::Seed | Field::LanAccess | Field::Autostart => {}
@@ -396,5 +404,24 @@ mod tests {
             );
         }
         assert_eq!(password_problem("p@ss:w/rd$#%"), None);
+    }
+
+    #[test]
+    fn memory_limit_must_fit_the_engine() {
+        let mut config = AppConfig::default();
+        config.engine_mut(EngineId::MsSql).memory_mb = 1024;
+        assert_eq!(
+            check(&config, EngineId::MsSql)[0].problem,
+            Problem::MemoryTooLow(2048)
+        );
+        config.engine_mut(EngineId::MsSql).memory_mb = 2048;
+        assert!(check(&config, EngineId::MsSql).is_empty());
+        config.engine_mut(EngineId::Postgres).memory_mb = 100;
+        assert_eq!(
+            check(&config, EngineId::Postgres)[0].problem,
+            Problem::MemoryTooLow(256)
+        );
+        config.engine_mut(EngineId::Postgres).memory_mb = 0;
+        assert!(check(&config, EngineId::Postgres).is_empty());
     }
 }

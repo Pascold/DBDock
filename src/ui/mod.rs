@@ -225,6 +225,14 @@ impl DbDockApp {
                     {
                         actions.push(Action::SetCheckUpdates(check));
                     }
+                    let mut stop = self.config.stop_on_exit;
+                    if ui
+                        .checkbox(&mut stop, t("footer.stop_on_exit"))
+                        .on_hover_text(t("footer.stop_on_exit_hint"))
+                        .changed()
+                    {
+                        actions.push(Action::SetStopOnExit(stop));
+                    }
                 });
             });
             ui.add_space(4.0);

@@ -28,6 +28,7 @@ impl Engine for MsSql {
             seed: true,
             lan_access: false,
             autostart: false,
+            memory_mb: 0,
         }
     }
 
@@ -41,6 +42,7 @@ impl Engine for MsSql {
             Field::AdminPassword,
             Field::Seed,
             Field::LanAccess,
+            Field::Memory,
             Field::Autostart,
         ]
     }
@@ -181,6 +183,30 @@ impl Engine for MsSql {
 
     fn amd64_only(&self) -> bool {
         true
+    }
+
+    fn console_args(&self, db: &Database) -> Option<Vec<String>> {
+        let s = &db.settings;
+        Some(super::console_exec(
+            db.service(),
+            &[],
+            &[
+                SQLCMD,
+                "-C",
+                "-S",
+                "localhost",
+                "-U",
+                &s.user,
+                "-P",
+                &s.password,
+                "-d",
+                &s.database,
+            ],
+        ))
+    }
+
+    fn min_memory_mb(&self) -> u32 {
+        2048
     }
 
     fn connection(&self, db: &Database, _paths: &AppPaths) -> ConnectionInfo {
