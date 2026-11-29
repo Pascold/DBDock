@@ -104,6 +104,7 @@ pub enum Action {
     InterBaseLicensed,
     RecheckDocker,
     SetTheme(Theme),
+    SetView(crate::config::View),
     SetLanguage(Language),
     SetCheckUpdates(bool),
     SetSnapshotBeforeReset(bool),
@@ -156,6 +157,11 @@ pub struct DbDockApp {
     /// Disk space of every database, read on a background thread.
     pub(crate) usage: crate::docker::usage::Usage,
     usage_rx: Option<std::sync::mpsc::Receiver<crate::docker::usage::Usage>>,
+    /// The databases set to start with DBDock are started after the first
+    /// status read (once per run).
+    autostart_pending: bool,
+    /// Text of the filter above the databases (not saved).
+    pub(crate) filter: String,
     usage_checked: Option<Instant>,
     /// Read the usage again as soon as the running read finishes.
     usage_stale: bool,
@@ -207,6 +213,8 @@ impl DbDockApp {
             update: None,
             usage: BTreeMap::new(),
             usage_rx: None,
+            autostart_pending: true,
+            filter: String::new(),
             usage_checked: None,
             usage_stale: false,
             file_job: None,
@@ -370,6 +378,9 @@ impl DbDockApp {
                     self.containers = containers;
                     self.status_error = None;
                     self.update_statuses();
+                    if std::mem::take(&mut self.autostart_pending) {
+                        self.autostart();
+                    }
                 }
                 Event::Status(Err(e)) => self.status_error = Some(e),
                 Event::Output { op, line } => {
@@ -401,6 +412,18 @@ impl DbDockApp {
             }
         }
         self.docker_check = Some(check);
+    }
+
+    /// Starts the enabled databases marked "Start with DBDock" that are not
+    /// running yet.
+    fn autostart(&mut self) {
+        let ids = autostart_ids(&self.config, &self.statuses);
+        if ids.is_empty() {
+            return;
+        }
+        self.toasts
+            .info(tf("app.autostarting", &[("names", &self.db_names(&ids))]));
+        self.start_op(OpKind::Start, ids, None);
     }
 
     fn update_statuses(&mut self) {
@@ -604,6 +627,10 @@ impl DbDockApp {
             Action::SetLanguage(language) => {
                 self.config.language = Some(language);
                 i18n::set_language(language);
+                self.save_config();
+            }
+            Action::SetView(view) => {
+                self.config.view = view;
                 self.save_config();
             }
             Action::SetTheme(theme) => {
@@ -1283,9 +1310,14 @@ impl eframe::App for DbDockApp {
 
         self.top_bar(ui, &mut actions);
         self.footer(ui, &mut actions);
-        match &self.docker_check {
-            Some(check) if check.is_ready() => self.cards(ui, &mut actions),
-            check => crate::ui::docker_missing::show(ui, check.as_ref(), &mut actions),
+        if self
+            .docker_check
+            .as_ref()
+            .is_some_and(DockerCheck::is_ready)
+        {
+            self.cards(ui, &mut actions);
+        } else {
+            crate::ui::docker_missing::show(ui, self.docker_check.as_ref(), &mut actions);
         }
         self.settings_window_ui(&ctx);
         self.connection_window_ui(&ctx, &mut actions);
@@ -1374,4 +1406,52 @@ fn spawn_update_check(ctx: &egui::Context) -> std::sync::mpsc::Receiver<Option<R
         ctx.request_repaint();
     });
     rx
+}
+
+/// Databases to start when DBDock opens: enabled, marked "Start with
+/// DBDock", not running yet and (InterBase) licensed.
+pub(crate) fn autostart_ids(
+    config: &crate::config::AppConfig,
+    statuses: &BTreeMap<DbId, EngineStatus>,
+) -> Vec<DbId> {
+    config
+        .databases
+        .iter()
+        .filter(|db| db.settings.enabled && db.settings.autostart)
+        .filter(|db| db.engine.engine().uses(crate::engines::Field::Autostart))
+        .filter(|db| db.engine != EngineId::InterBase || config.interbase_licensed)
+        .filter(|db| {
+            !statuses
+                .get(&db.id)
+                .is_some_and(|status| status.is_up() || *status == EngineStatus::LicenseRequired)
+        })
+        .map(|db| db.id.clone())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::AppConfig;
+
+    #[test]
+    fn autostart_picks_marked_enabled_databases_that_are_down() {
+        let mut config = AppConfig::default();
+        for id in ["postgres", "mysql", "mariadb", "sqlite", "interbase"] {
+            let db = config.database_mut(id).unwrap();
+            db.settings.autostart = true;
+            db.settings.enabled = true;
+        }
+        config.database_mut("mariadb").unwrap().settings.enabled = false;
+        let mut statuses = BTreeMap::new();
+        statuses.insert("postgres".to_owned(), EngineStatus::Stopped);
+        statuses.insert("mysql".to_owned(), EngineStatus::Healthy);
+        // MySQL already runs, MariaDB is off, SQLite has no server and
+        // InterBase has no license yet.
+        assert_eq!(autostart_ids(&config, &statuses), ["postgres"]);
+        config.interbase_licensed = true;
+        assert_eq!(autostart_ids(&config, &statuses), ["postgres", "interbase"]);
+        statuses.insert("interbase".to_owned(), EngineStatus::LicenseRequired);
+        assert_eq!(autostart_ids(&config, &statuses), ["postgres"]);
+    }
 }

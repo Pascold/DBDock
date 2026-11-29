@@ -110,6 +110,7 @@ pub enum Field {
     AdminPassword,
     Seed,
     LanAccess,
+    Autostart,
 }
 
 /// Behaviour shared by all engines.

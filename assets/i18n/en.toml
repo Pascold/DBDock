@@ -45,6 +45,12 @@ error = "Error"
 license_required = "License required"
 
 [card]
+autostart = "starts with DBDock"
+filter_hint = "Filter by name, engine, version or port"
+filter_clear = "Clear the filter (Esc)"
+no_match = "No database matches '{filter}'."
+view_cards = "Cards"
+view_list = "List"
 no_databases = "There are no databases yet."
 remove = "Remove"
 remove_hint = "Remove this database from DBDock"
@@ -117,6 +123,7 @@ show_output = "Show output"
 dismiss = "Dismiss"
 
 [app]
+autostarting = "Starting with DBDock: {names}"
 no_config_dir = "Cannot determine the configuration folder; using ./DBDock."
 save_failed = "Cannot save settings: {error}"
 compose_failed = "Cannot write docker-compose.yml: {error}"
@@ -149,6 +156,8 @@ install_engine = "Install Docker Engine on Linux"
 check_again = "Check again"
 
 [settings]
+autostart_label = "Start this database when DBDock opens"
+autostart_hint = "When DBDock opens and Docker is running, this database is started if it is not running yet. Choose only the ones you need every day."
 engine_id = "{engine} · id {id}"
 title = "{engine} settings"
 suggestions = "Suggestions"
@@ -171,6 +180,7 @@ eol = "EOL"
 eol_hint = "End of life: the vendor no longer releases fixes for this version, security fixes included. It still works and is fine for testing older applications, but should not be used in production."
 
 [settings.field]
+autostart = "Start with DBDock"
 name = "Name"
 version = "Version (image tag)"
 port = "Host port"

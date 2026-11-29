@@ -149,10 +149,11 @@ impl SettingsDraft {
                 ui.horizontal_wrapped(|ui| {
                     if ui.button(t("settings.restore_defaults")).clicked() {
                         // The port stays: another database may use the default.
-                        let (enabled, port) = (self.settings.enabled, self.settings.port);
+                        let previous = self.settings.clone();
                         self.settings = engine.default_settings();
-                        self.settings.enabled = enabled;
-                        self.settings.port = port;
+                        self.settings.enabled = previous.enabled;
+                        self.settings.port = previous.port;
+                        self.settings.autostart = previous.autostart;
                         self.port_text = self.settings.port.to_string();
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -274,6 +275,10 @@ impl SettingsDraft {
                 Field::Seed => {
                     ui.checkbox(&mut self.settings.seed, t("settings.seed_label"));
                 }
+                Field::Autostart => {
+                    ui.checkbox(&mut self.settings.autostart, t("settings.autostart_label"))
+                        .on_hover_text(t("settings.autostart_hint"));
+                }
                 Field::LanAccess => {
                     ui.checkbox(&mut self.settings.lan_access, t("settings.lan_label"));
                     if self.settings.lan_access {
@@ -330,6 +335,7 @@ fn field_label(id: EngineId, field: Field) -> String {
         ),
         Field::Seed => t("settings.field.seed").into(),
         Field::LanAccess => t("settings.field.lan").into(),
+        Field::Autostart => t("settings.field.autostart").into(),
     }
 }
 

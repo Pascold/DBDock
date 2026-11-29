@@ -25,6 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gets them switched off, so **Start all** does not pull new images.
 - Snapshots move between databases of the same engine: archives are named
   after the engine, and **Import** adds a snapshot to the open database.
+- **Start with DBDock**, per database in Settings: when DBDock opens and
+  Docker runs, the marked databases that are not running yet start. The card
+  says "starts with DBDock".
+- **Filter and list view.** A field above the databases filters them by
+  name, engine, version or port (Esc clears it). **Cards / List** switches
+  to a compact list with one row per database: status, start or stop,
+  connection, copy, and the rest in the "…" menu. The choice is saved.
 
 ### Changed
 

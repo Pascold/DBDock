@@ -66,6 +66,17 @@ pub enum Theme {
     Light,
 }
 
+/// How the databases are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum View {
+    /// A grid of cards with every action.
+    #[default]
+    Cards,
+    /// One compact row per database.
+    List,
+}
+
 /// Settings of one engine. Engines ignore the fields they do not use
 /// (see [`crate::engines::Engine::fields`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +98,9 @@ pub struct EngineSettings {
     /// network can connect. Off by default: only this computer can.
     #[serde(default)]
     pub lan_access: bool,
+    /// Start this database when DBDock opens (and Docker is running).
+    #[serde(default)]
+    pub autostart: bool,
 }
 
 impl EngineSettings {
@@ -177,6 +191,8 @@ pub struct AppConfig {
     pub language: Option<Language>,
     #[serde(default)]
     pub theme: Theme,
+    #[serde(default)]
+    pub view: View,
     /// Set once the user confirmed the InterBase license registration.
     #[serde(default)]
     pub interbase_licensed: bool,
@@ -200,6 +216,7 @@ impl Default for AppConfig {
             config_version: CONFIG_VERSION,
             language: None,
             theme: Theme::default(),
+            view: View::default(),
             interbase_licensed: false,
             check_updates: true,
             snapshot_before_reset: true,

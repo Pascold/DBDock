@@ -29,6 +29,7 @@ impl Engine for Sqlite {
             admin_password: String::new(),
             seed: true,
             lan_access: false,
+            autostart: false,
         }
     }
 

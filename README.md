@@ -37,6 +37,10 @@ you, so you don't need to know Docker. You only need to have it installed.
 - **One click** to start, stop, restart or reset a database, or to start all
   enabled ones at once. Live status (Healthy, Starting, Stopped, ...) from
   the containers' healthchecks.
+- **Start with DBDock**: tick it in a database's **Settings** and that
+  database starts whenever DBDock opens.
+- **Filter and list view**: with many databases, filter them by name,
+  engine, version or port, and switch the cards to a compact list.
 - **Ready-to-copy connection details**: host, port, user, password and
   connection strings (URL, JDBC, ADO.NET, Firebird, sqlcmd, MongoDB URI,
   StackExchange.Redis).

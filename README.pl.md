@@ -37,6 +37,10 @@ masz go zainstalowanego.
 - **Jedno kliknięcie**, żeby uruchomić, zatrzymać, zrestartować albo
   zresetować bazę, lub uruchomić od razu wszystkie włączone. Status na żywo
   (Gotowa, Uruchamianie, Zatrzymana, ...) z healthchecków kontenerów.
+- **Uruchamianie z DBDock**: zaznacz je w **Ustawieniach** bazy, a ta baza
+  wystartuje przy każdym otwarciu DBDock.
+- **Filtr i widok listy**: przy wielu bazach filtruj je po nazwie, silniku,
+  wersji albo porcie i przełącz karty na kompaktową listę.
 - **Dane połączenia gotowe do skopiowania**: host, port, użytkownik, hasło
   i connection stringi (URL, JDBC, ADO.NET, Firebird, sqlcmd, MongoDB URI,
   StackExchange.Redis).

@@ -24,6 +24,7 @@ impl Engine for Redis {
             admin_password: String::new(),
             seed: false,
             lan_access: false,
+            autostart: false,
         }
     }
 
@@ -33,6 +34,7 @@ impl Engine for Redis {
             Field::Port,
             Field::Password,
             Field::LanAccess,
+            Field::Autostart,
         ]
     }
 

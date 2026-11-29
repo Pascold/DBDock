@@ -21,6 +21,7 @@ impl Engine for MySql {
             admin_password: defaults::ROOT_PASSWORD.into(),
             seed: true,
             lan_access: false,
+            autostart: false,
         }
     }
 
@@ -34,6 +35,7 @@ impl Engine for MySql {
             Field::AdminPassword,
             Field::Seed,
             Field::LanAccess,
+            Field::Autostart,
         ]
     }
 

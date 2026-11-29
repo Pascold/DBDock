@@ -45,6 +45,12 @@ error = "Błąd"
 license_required = "Brak licencji"
 
 [card]
+autostart = "startuje z DBDock"
+filter_hint = "Filtruj po nazwie, silniku, wersji albo porcie"
+filter_clear = "Wyczyść filtr (Esc)"
+no_match = "Żadna baza nie pasuje do „{filter}”."
+view_cards = "Karty"
+view_list = "Lista"
 no_databases = "Nie ma jeszcze żadnej bazy."
 remove = "Usuń"
 remove_hint = "Usuń tę bazę z DBDock"
@@ -117,6 +123,7 @@ show_output = "Pokaż wyjście"
 dismiss = "Zamknij"
 
 [app]
+autostarting = "Uruchamiam razem z DBDock: {names}"
 no_config_dir = "Nie można ustalić folderu konfiguracji; używam ./DBDock."
 save_failed = "Nie można zapisać ustawień: {error}"
 compose_failed = "Nie można zapisać docker-compose.yml: {error}"
@@ -149,6 +156,8 @@ install_engine = "Zainstaluj Docker Engine na Linuksie"
 check_again = "Sprawdź ponownie"
 
 [settings]
+autostart_label = "Uruchamiaj tę bazę przy starcie DBDock"
+autostart_hint = "Gdy DBDock się otworzy, a Docker działa, ta baza zostanie uruchomiona, jeśli jeszcze nie działa. Wybierz tylko te, których potrzebujesz na co dzień."
 engine_id = "{engine} · id {id}"
 title = "Ustawienia: {engine}"
 suggestions = "Podpowiedzi"
@@ -171,6 +180,7 @@ eol = "EOL"
 eol_hint = "End of Life (koniec wsparcia): producent nie wydaje już poprawek dla tej wersji, także poprawek bezpieczeństwa. Wersja nadal działa i nadaje się do testów starszych aplikacji, ale nie do użytku produkcyjnego."
 
 [settings.field]
+autostart = "Uruchamiaj z DBDock"
 name = "Nazwa"
 version = "Wersja (tag obrazu)"
 port = "Port na hoście"

@@ -128,7 +128,7 @@ pub fn validate_engine(
                     push(field, Problem::WeakMssqlPassword);
                 }
             }
-            Field::Seed | Field::LanAccess => {}
+            Field::Seed | Field::LanAccess | Field::Autostart => {}
         }
     }
     issues

@@ -27,6 +27,7 @@ impl Engine for MsSql {
             admin_password: defaults::SA_PASSWORD.into(),
             seed: true,
             lan_access: false,
+            autostart: false,
         }
     }
 
@@ -40,6 +41,7 @@ impl Engine for MsSql {
             Field::AdminPassword,
             Field::Seed,
             Field::LanAccess,
+            Field::Autostart,
         ]
     }
 

@@ -55,6 +55,7 @@ impl Engine for InterBase {
             admin_password: defaults::SYSDBA_PASSWORD.into(),
             seed: false,
             lan_access: false,
+            autostart: false,
         }
     }
 
@@ -65,6 +66,7 @@ impl Engine for InterBase {
             Field::Database,
             Field::AdminPassword,
             Field::LanAccess,
+            Field::Autostart,
         ]
     }
 

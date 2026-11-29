@@ -21,6 +21,7 @@ impl Engine for MongoDb {
             admin_password: String::new(),
             seed: true,
             lan_access: false,
+            autostart: false,
         }
     }
 
@@ -33,6 +34,7 @@ impl Engine for MongoDb {
             Field::Password,
             Field::Seed,
             Field::LanAccess,
+            Field::Autostart,
         ]
     }
 

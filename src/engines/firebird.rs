@@ -49,6 +49,7 @@ impl Engine for Firebird {
             admin_password: defaults::SYSDBA_PASSWORD.into(),
             seed: true,
             lan_access: false,
+            autostart: false,
         }
     }
 
@@ -62,6 +63,7 @@ impl Engine for Firebird {
             Field::AdminPassword,
             Field::Seed,
             Field::LanAccess,
+            Field::Autostart,
         ]
     }
 
