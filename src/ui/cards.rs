@@ -144,6 +144,7 @@ impl DbDockApp {
                 .databases
                 .iter()
                 .filter(|db| matches_filter(db, &this.filter))
+                .filter(|db| this.group_filter.as_ref().is_none_or(|g| &db.group == g))
                 .collect();
             egui::ScrollArea::vertical()
                 .auto_shrink([false; 2])
@@ -236,6 +237,48 @@ impl DbDockApp {
                 }
             });
         });
+        // Groups: show one, start or stop it.
+        let groups = self.config.groups();
+        if self
+            .group_filter
+            .as_ref()
+            .is_some_and(|g| !groups.contains(g))
+        {
+            self.group_filter = None;
+        }
+        if !groups.is_empty() {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(t("card.groups")).weak());
+                if ui
+                    .add(egui::Button::selectable(
+                        self.group_filter.is_none(),
+                        t("card.group_all"),
+                    ))
+                    .clicked()
+                {
+                    self.group_filter = None;
+                }
+                for group in &groups {
+                    let selected = self.group_filter.as_ref() == Some(group);
+                    if ui
+                        .add(egui::Button::selectable(selected, group.as_str()))
+                        .clicked()
+                    {
+                        self.group_filter = (!selected).then(|| group.clone());
+                    }
+                }
+                if let Some(group) = self.group_filter.clone() {
+                    ui.separator();
+                    if ui.button(t("card.group_start")).clicked() {
+                        actions.push(Action::StartGroup(group.clone(), true));
+                    }
+                    if ui.button(t("card.group_stop")).clicked() {
+                        actions.push(Action::StartGroup(group, false));
+                    }
+                }
+            });
+        }
     }
 
     /// Compact view: one row per database with its status, the main action,
@@ -264,11 +307,11 @@ impl DbDockApp {
             ui.label(RichText::new(details(db)).weak());
         });
         ui.horizontal(|ui| self.status_line(ui, db, actions, true));
-        ui.label(
-            RichText::new(self.usage_text(&db.id).unwrap_or_default())
-                .small()
-                .weak(),
-        );
+        let usage = self
+            .stats_text(db)
+            .or_else(|| self.usage_text(&db.id))
+            .unwrap_or_default();
+        ui.label(RichText::new(usage).small().weak());
         ui.horizontal(|ui| {
             self.main_actions(ui, db, actions);
             self.menu_button(ui, db, actions);
@@ -280,13 +323,22 @@ impl DbDockApp {
         let id = db.engine;
         let accent = engine_color(id);
         let running_op = self.running_op(&db.id);
+        // Files dragged over the window: the card under the pointer is where
+        // they go (see `take_dropped_files`).
+        let dragging = ui.input(|i| !i.raw.hovered_files.is_empty());
+        let drop_here = dragging && self.drop_target.borrow().as_deref() == Some(db.id.as_str());
+        let stroke = if drop_here {
+            Stroke::new(2.5, accent)
+        } else {
+            Stroke::new(1.0, accent.gamma_multiply(0.5))
+        };
 
         let frame = egui::Frame::group(ui.style())
             .fill(ui.visuals().faint_bg_color)
-            .stroke(Stroke::new(1.0, accent.gamma_multiply(0.5)))
+            .stroke(stroke)
             .corner_radius(CornerRadius::same(10))
             .inner_margin(14.0);
-        frame.show(ui, |ui| {
+        let shown = frame.show(ui, |ui| {
             ui.vertical(|ui| {
                 ui.set_width(width - CARD_FRAME);
                 if !db.settings.enabled {
@@ -332,6 +384,10 @@ impl DbDockApp {
                         });
                     }
                 });
+                if let Some(text) = self.stats_text(db) {
+                    ui.label(RichText::new(text).small().weak())
+                        .on_hover_text(t("card.stats_hint"));
+                }
                 if let Some(pull) = running_op.and_then(|op| op.pull) {
                     ui.add(
                         egui::ProgressBar::new(pull.fraction())
@@ -369,6 +425,15 @@ impl DbDockApp {
                 ui.horizontal_wrapped(|ui| self.main_actions(ui, db, actions));
             })
         });
+        if dragging {
+            let rect = shown.response.rect;
+            let over = ui
+                .input(|i| i.pointer.hover_pos())
+                .is_some_and(|p| rect.contains(p));
+            if over {
+                *self.drop_target.borrow_mut() = Some(db.id.clone());
+            }
+        }
     }
 
     /// Status light and text, or the running operation with its progress.
@@ -533,6 +598,15 @@ impl DbDockApp {
         if crate::snapshots::supported(id) && menu_item(ui, !busy, t("card.snapshots")) {
             actions.push(Action::OpenSnapshots(key.clone()));
         }
+        if crate::dumps::dump_extension(id).is_some() && menu_item(ui, !busy, t("card.export_dump"))
+        {
+            actions.push(Action::ExportDump(key.clone()));
+        }
+        if !crate::dumps::import_extensions(id).is_empty()
+            && menu_item(ui, !busy, t("card.import_dump"))
+        {
+            actions.push(Action::ImportDump(Some(key.clone()), None));
+        }
         if menu_item(ui, !busy && self.config.can_add(id), t("card.duplicate")) {
             actions.push(Action::DuplicateDatabase(key.clone()));
         }
@@ -621,7 +695,12 @@ fn small_badge(ui: &mut egui::Ui, id: EngineId) {
 fn details(db: &Database) -> String {
     let (id, settings) = (db.engine, &db.settings);
     let engine = id.engine();
-    let mut details = if db.name == id.display_name() {
+    let mut details = if !db.group.is_empty() {
+        format!("{}  ·  ", db.group)
+    } else {
+        String::new()
+    };
+    details += &if db.name == id.display_name() {
         settings.version.clone()
     } else {
         format!("{} {}", id.display_name(), settings.version)
@@ -648,8 +727,9 @@ fn details(db: &Database) -> String {
 /// port of `db` (ignoring case). An empty filter matches everything.
 pub fn matches_filter(db: &Database, filter: &str) -> bool {
     let haystack = format!(
-        "{} {} {} {} {} {}",
+        "{} {} {} {} {} {} {}",
         db.name,
+        db.group,
         db.engine.display_name(),
         db.engine.key(),
         db.settings.version,
@@ -697,6 +777,20 @@ impl DbDockApp {
             list.first().is_some_and(|db| db.id == id),
             list.last().is_some_and(|db| db.id == id),
         )
+    }
+
+    /// "CPU 1.2 %  ·  RAM 45 MB / 2.0 GB" of a running server.
+    fn stats_text(&self, db: &Database) -> Option<String> {
+        use crate::snapshots::format_size;
+        let stats = self.stats.get(db.service())?;
+        Some(tf(
+            "card.stats",
+            &[
+                ("cpu", &format!("{:.1}", stats.cpu)),
+                ("memory", &format_size(stats.memory)),
+                ("limit", &format_size(stats.memory_limit)),
+            ],
+        ))
     }
 
     /// "48 MB · 2 snapshots, 110 MB" for the status line of a card.

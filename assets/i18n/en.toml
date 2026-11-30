@@ -22,6 +22,8 @@ check_updates_hint = "On start, ask GitHub whether a newer DBDock release exists
 update_hint = "A new version {latest} is available (you have {current}). Click to open the download page."
 
 [top]
+start_with_system = "Start DBDock with the system"
+start_with_system_hint = "DBDock starts hidden in the tray when you log in (on Linux the window opens)."
 more = "More: data folder, images, export, stop on exit"
 add_database = "Add database"
 add_database_hint = "Add another database: a second PostgreSQL, another version of MySQL, …"
@@ -48,6 +50,14 @@ error = "Error"
 license_required = "License required"
 
 [card]
+groups = "Groups:"
+group_all = "All"
+group_start = "Start group"
+group_stop = "Stop group"
+stats = "CPU {cpu} %  ·  RAM {memory} of {limit}"
+stats_hint = "Live use of the running container, read every 5 seconds. The memory limit is the one set in Settings, otherwise all memory Docker has."
+export_dump = "Dump to file…"
+import_dump = "Load file…"
 more = "More actions"
 enable = "Enable"
 enable_hint = "This database is off: it is left out of \"Start all enabled\" and its container is removed. Enable it to use it again; the data stays."
@@ -106,6 +116,9 @@ emulation_other = "x86-64 image: runs under emulation on this ARM computer (slow
 failed = "Failed ({names}): {error}"
 
 [op.running]
+export_dump = "Writing the dump"
+import_dump = "Loading the file"
+upgrade = "Moving the data"
 duplicate = "Copying the data"
 start = "Starting"
 stop = "Stopping"
@@ -118,6 +131,9 @@ save_snapshot = "Saving snapshot"
 restore_snapshot = "Restoring snapshot"
 
 [op.done]
+export_dump = "Dump written: {names}"
+import_dump = "File loaded: {names}"
+upgrade = "Data moved: {names}"
 duplicate = "Data copied: {names}"
 start = "Started: {names}"
 stop = "Stopped: {names}"
@@ -139,6 +155,7 @@ show_output = "Show output"
 dismiss = "Dismiss"
 
 [app]
+start_with_system_failed = "Cannot change starting with the system: {error}"
 console_not_running = "Start {engine} first: the console connects to the running database."
 autostarting = "Starting with DBDock: {names}"
 no_config_dir = "Cannot determine the configuration folder; using ./DBDock."
@@ -173,6 +190,9 @@ install_engine = "Install Docker Engine on Linux"
 check_again = "Check again"
 
 [settings]
+group_hint = "e.g. Shop"
+apply_upgrade = "Apply and move data"
+apply_upgrade_hint = "Dump the data with the current version, start the new one and load the dump into it. A snapshot of the old data is saved first when \"Snapshot before reset\" is on."
 memory_none = "no limit"
 memory_hint = "Most the container may use. Empty: no limit."
 autostart_label = "Start this database when DBDock opens"
@@ -199,6 +219,7 @@ eol = "EOL"
 eol_hint = "End of life: the vendor no longer releases fixes for this version, security fixes included. It still works and is fine for testing older applications, but should not be used in production."
 
 [settings.field]
+group = "Group"
 memory = "Memory limit"
 autostart = "Start with DBDock"
 name = "Name"
@@ -348,3 +369,25 @@ remove_keep_note = "The data stays in Docker ({volumes}), the scripts and snapsh
 remove_keep_files = "The database file, scripts and snapshots stay in the DBDock folder."
 remove = "Remove"
 removed = "Database removed: {name}"
+
+[dumps]
+export_title = "Save the dump"
+import_title = "Load a file into the database"
+filter = "Dumps and scripts"
+import_heading = "Load a file into a database"
+no_target = "No database here can read this kind of file. PostgreSQL takes .sql and .dump, MySQL and MariaDB .sql, SQL Server .sql and .bak, Firebird .sql and .fbk, SQLite .sql, MongoDB .js and archives (.gz)."
+target = "Database:"
+replaces = "The backup replaces all data of the database."
+clean = "Empty the database first"
+clean_warning = "All current data of this database is deleted before the file is loaded."
+import_note = "A stopped database is started. The output window shows what the database tools say."
+import = "Load"
+no_data = "{name} has no data yet: create it first."
+exported = "Dump saved: {path}"
+imported = "{file} loaded into {name}"
+upgraded = "{name} runs version {version} with the data. The dump stays in {path}"
+
+[tray]
+show = "Show DBDock"
+quit = "Quit DBDock"
+tooltip = "DBDock: click to open"

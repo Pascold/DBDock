@@ -33,6 +33,11 @@ thiserror = "2.0.21"
 toml = "1.2.3"
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 zip = { version = "9.9.0", default-features = false }
+auto-launch = "0.6.0"
+
+# The tray icon needs GTK on Linux; it is used on Windows and macOS only.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = "0.27.0"
 
 [profile.release]
 lto = true

@@ -45,6 +45,20 @@ you, so you don't need to know Docker. You only need to have it installed.
   in. Nothing to install on your computer.
 - **Duplicate**: a new database with the same settings and a copy of the
   data, for example to keep "before the migration" next to "after".
+- **Dumps**: drop a `.sql`, `.dump`, `.bak`, `.fbk` or MongoDB file on the
+  window to load it into a database, or write a dump of a database to a file
+  (`pg_dump`, `mysqldump`, `BACKUP DATABASE`, `gbak`, `sqlite3 .dump`,
+  `mongodump`) with **Dump to file**. Unlike snapshots, dumps work across
+  versions and can be sent to someone else.
+- **Move data to a new version**: after changing the version in
+  **Settings**, **Apply and move data** dumps the data with the old version
+  and loads it into the new one, for example PostgreSQL 13 to 17.
+- **Tray icon** (Windows and macOS): closing the window hides DBDock in the
+  tray, whose menu starts and stops databases. DBDock can also start with
+  the system.
+- **Live CPU and memory** of each running database on its card.
+- **Groups**: put databases into groups such as "Shop" or "Client X" (also
+  right when adding them), show one group and start or stop it at once.
 - **Memory limit** per database in its **Settings** (SQL Server needs at
   least 2048 MB).
 - **Filter and list view**: with many databases, filter them by name,

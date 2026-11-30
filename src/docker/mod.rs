@@ -6,6 +6,7 @@
 pub mod diagnose;
 pub mod images;
 pub mod progress;
+pub mod stats;
 pub mod status;
 pub mod usage;
 pub mod worker;

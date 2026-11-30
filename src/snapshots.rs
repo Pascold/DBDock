@@ -191,7 +191,7 @@ fn free_name(parent: &Path, created: u64) -> String {
     name
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -478,7 +478,7 @@ fn compose(compose_file: &Path, verb: &str, services: &[String]) -> Vec<String> 
 
 /// `docker run --rm` of the helper image with mounts, environment and a
 /// shell command.
-fn helper(mounts: &[String], env: &[(&str, &str)], script: &str) -> Vec<String> {
+pub(crate) fn helper(mounts: &[String], env: &[(&str, &str)], script: &str) -> Vec<String> {
     let mut args = vec!["run".to_owned(), "--rm".to_owned()];
     for mount in mounts {
         args.push("--mount".to_owned());
@@ -497,7 +497,7 @@ fn helper(mounts: &[String], env: &[(&str, &str)], script: &str) -> Vec<String> 
     args
 }
 
-fn bind(source: &Path, target: &str, read_only: bool) -> String {
+pub(crate) fn bind(source: &Path, target: &str, read_only: bool) -> String {
     let mut mount = format!(
         "type=bind,source={},target={target}",
         source.to_string_lossy()
@@ -517,7 +517,7 @@ fn volume_mount(volume: &str, read_only: bool) -> String {
 }
 
 /// `2026-11-26_23-40-05` (UTC), used as the folder name.
-fn file_stamp(secs: u64) -> String {
+pub(crate) fn file_stamp(secs: u64) -> String {
     let (y, mo, d, h, mi, s) = civil(secs);
     format!("{y:04}-{mo:02}-{d:02}_{h:02}-{mi:02}-{s:02}")
 }

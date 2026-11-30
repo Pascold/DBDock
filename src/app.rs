@@ -21,6 +21,8 @@ use crate::update::{self, Release};
 /// How many finished operations are remembered for the output window.
 const KEPT_OPERATIONS: usize = 20;
 /// How often DBDock asks GitHub for a new release while it stays open.
+/// How often CPU and memory are read.
+const STATS_INTERVAL: Duration = Duration::from_secs(5);
 const UPDATE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 /// How often the disk usage shown on the cards is read again.
 const USAGE_INTERVAL: Duration = Duration::from_secs(60);
@@ -53,6 +55,8 @@ pub struct Operation {
     pub then: Vec<OpKind>,
     /// Download progress while the operation pulls images.
     pub pull: Option<crate::docker::progress::PullProgress>,
+    /// Replaces the usual success message (says where a dump went).
+    pub done_message: Option<String>,
 }
 
 impl Operation {
@@ -115,7 +119,7 @@ pub enum Action {
     /// Open the window to add a database.
     OpenAddDatabase,
     /// Add a database of this engine (with the given version and name).
-    AddDatabase(EngineId, String, String),
+    AddDatabase(EngineId, String, String, String),
     /// Ask before removing a database.
     ConfirmRemove(DbId),
     /// Remove a database; with `true` also its data, scripts and snapshots.
@@ -126,7 +130,18 @@ pub enum Action {
     MoveDatabase(DbId, isize),
     /// Open the command-line client of a database in a terminal.
     OpenConsole(DbId),
+    /// Write a dump of a database to a file the user picks.
+    ExportDump(DbId),
+    /// Pick a file (or take this one) and ask before reading it into the
+    /// database (`None`: the user picks the database).
+    ImportDump(Option<DbId>, Option<PathBuf>),
+    /// Read the file into the database; `true` empties it first.
+    ImportConfirmed(DbId, PathBuf, bool),
     SetStopOnExit(bool),
+    /// Start DBDock with the system (hidden in the tray).
+    SetStartWithSystem(bool),
+    /// Start (`true`) or stop the enabled databases of a group.
+    StartGroup(String, bool),
 }
 
 pub struct DbDockApp {
@@ -151,6 +166,10 @@ pub struct DbDockApp {
     pub(crate) confirm_reset: Option<DbId>,
     pub(crate) add_window: Option<crate::ui::databases::AddDatabase>,
     pub(crate) confirm_remove: Option<crate::ui::databases::RemoveDatabase>,
+    /// A file waiting to be read into a database (dropped or picked).
+    pub(crate) import_window: Option<crate::ui::dumps::ImportWindow>,
+    /// Card under the pointer while files are dragged over the window.
+    pub(crate) drop_target: std::cell::RefCell<Option<DbId>>,
     pub(crate) interbase_wizard: bool,
     /// Kept alive: on X11 the clipboard content disappears with its owner.
     clipboard: Option<arboard::Clipboard>,
@@ -164,11 +183,21 @@ pub struct DbDockApp {
     /// Disk space of every database, read on a background thread.
     pub(crate) usage: crate::docker::usage::Usage,
     usage_rx: Option<std::sync::mpsc::Receiver<crate::docker::usage::Usage>>,
+    /// CPU and memory of the running containers, by service.
+    pub(crate) stats: crate::docker::stats::Stats,
+    stats_rx: Option<std::sync::mpsc::Receiver<crate::docker::stats::Stats>>,
+    stats_checked: Option<Instant>,
     /// The databases set to start with DBDock are started after the first
     /// status read (once per run).
     autostart_pending: bool,
     /// Text of the filter above the databases (not saved).
     pub(crate) filter: String,
+    /// Group shown alone, if one is picked (not saved).
+    pub(crate) group_filter: Option<String>,
+    /// Icon in the system tray (Windows and macOS).
+    tray: Option<crate::tray::Tray>,
+    /// Whether DBDock starts with the system (`None`: unknown here).
+    pub(crate) start_with_system: Option<bool>,
     usage_checked: Option<Instant>,
     /// Read the usage again as soon as the running read finishes.
     usage_stale: bool,
@@ -186,6 +215,14 @@ impl DbDockApp {
             AppPaths::new("DBDock")
         });
         let config = load_config(&paths, &mut toasts);
+        let tray = crate::tray::Tray::new(&cc.egui_ctx, APP_ICON, "DBDock");
+        // Started hidden by the system but without a tray icon: show the
+        // window, or nothing could bring it back.
+        let hidden = std::env::args().any(|a| a == crate::tray::autostart::HIDDEN_ARG);
+        if hidden && tray.is_none() {
+            cc.egui_ctx
+                .send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        }
         i18n::set_language(config.language.unwrap_or_else(i18n::system_language));
         let update_rx = config
             .check_updates
@@ -213,6 +250,8 @@ impl DbDockApp {
             confirm_reset: None,
             add_window: None,
             confirm_remove: None,
+            import_window: None,
+            drop_target: std::cell::RefCell::new(None),
             interbase_wizard: false,
             clipboard: None,
             update_checked: update_rx.as_ref().map(|_| Instant::now()),
@@ -220,8 +259,14 @@ impl DbDockApp {
             update: None,
             usage: BTreeMap::new(),
             usage_rx: None,
+            stats: Default::default(),
+            stats_rx: None,
+            stats_checked: None,
             autostart_pending: true,
             filter: String::new(),
+            group_filter: None,
+            tray,
+            start_with_system: crate::tray::autostart::enabled(),
             usage_checked: None,
             usage_stale: false,
             file_job: None,
@@ -293,6 +338,43 @@ impl DbDockApp {
 
     /// Reads the disk usage again every [`USAGE_INTERVAL`], and right away
     /// after [`Self::refresh_usage`].
+    /// Reads CPU and memory of the running containers every few seconds,
+    /// while the window is shown and a server runs.
+    fn recheck_stats(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.stats_rx {
+            match rx.try_recv() {
+                Ok(stats) => {
+                    self.stats = stats;
+                    self.stats_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.stats_rx = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            }
+        }
+        let any_up = self.statuses.values().any(|s| s.is_up());
+        let visible = ctx.input(|i| i.viewport().minimized != Some(true));
+        if !any_up || !visible {
+            self.stats.clear();
+            return;
+        }
+        if let Some(at) = self.stats_checked {
+            if at.elapsed() < STATS_INTERVAL {
+                ctx.request_repaint_after(STATS_INTERVAL.saturating_sub(at.elapsed()));
+                return;
+            }
+        }
+        self.stats_checked = Some(Instant::now());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            if let Ok(stats) = crate::docker::stats::read() {
+                let _ = tx.send(stats);
+            }
+            ctx.request_repaint();
+        });
+        self.stats_rx = Some(rx);
+    }
+
     fn recheck_usage(&mut self, ctx: &egui::Context) {
         if let Some(rx) = &self.usage_rx {
             match rx.try_recv() {
@@ -338,7 +420,7 @@ impl DbDockApp {
         self.usage_stale = true;
     }
 
-    fn write_compose(&mut self) -> Option<PathBuf> {
+    pub(crate) fn write_compose(&mut self) -> Option<PathBuf> {
         let ctx = ComposeContext::for_host(&self.paths);
         match compose::write_files(&self.config, &ctx) {
             Ok(path) => Some(path),
@@ -458,6 +540,7 @@ impl DbDockApp {
         let disable = op.disable_after.take();
         let remove = op.remove_after.take();
         let then = std::mem::take(&mut op.then);
+        let done_message = op.done_message.take();
         let engines = op.engines.clone();
         let kind = op.kind;
         let names = self.db_names(&engines);
@@ -477,6 +560,8 @@ impl DbDockApp {
                     self.forget_database(&db, everything);
                 } else if let Some((&next, rest)) = then.split_first() {
                     self.continue_with(next, engines, rest.to_vec());
+                } else if let Some(message) = done_message {
+                    self.toasts.success(message);
                 } else {
                     self.toasts
                         .success(tf(done_key(kind), &[("names", &names)]));
@@ -570,9 +655,14 @@ impl DbDockApp {
             Action::OpenImages => self.open_images(ctx),
             Action::RemoveImages(references) => self.remove_images(ctx, references),
             Action::OpenAddDatabase => {
-                self.add_window = Some(crate::ui::databases::AddDatabase::new(&self.config));
+                let mut window = crate::ui::databases::AddDatabase::new(&self.config);
+                // The group shown above the cards is the likely one.
+                window.group = self.group_filter.clone().unwrap_or_default();
+                self.add_window = Some(window);
             }
-            Action::AddDatabase(engine, version, name) => self.add_database(engine, version, name),
+            Action::AddDatabase(engine, version, name, group) => {
+                self.add_database(engine, version, name, group)
+            }
             Action::ConfirmRemove(id) => {
                 self.confirm_remove = Some(crate::ui::databases::RemoveDatabase::new(id));
             }
@@ -643,6 +733,33 @@ impl DbDockApp {
                 }
             }
             Action::OpenConsole(id) => self.open_console(&id),
+            Action::ExportDump(id) => self.export_dump(&id),
+            Action::ImportDump(id, file) => self.ask_import(id, file),
+            Action::ImportConfirmed(id, file, clean) => self.import_dump(&id, &file, clean),
+            Action::SetStartWithSystem(on) => match crate::tray::autostart::set(on) {
+                Ok(()) => self.start_with_system = Some(on),
+                Err(e) => self
+                    .toasts
+                    .error(tf("app.start_with_system_failed", &[("error", &e)])),
+            },
+            Action::StartGroup(group, start) => {
+                let licensed = self.config.interbase_licensed;
+                let ids: Vec<DbId> = self
+                    .config
+                    .databases
+                    .iter()
+                    .filter(|db| db.group == group)
+                    .filter(|db| !start || db.settings.enabled)
+                    .filter(|db| !start || db.engine != EngineId::InterBase || licensed)
+                    .map(|db| db.id.clone())
+                    .collect();
+                if ids.is_empty() {
+                    self.toasts.info(t("app.none_enabled"));
+                } else {
+                    let kind = if start { OpKind::Start } else { OpKind::Stop };
+                    self.start_op(kind, ids, None);
+                }
+            }
             Action::SetStopOnExit(stop) => {
                 self.config.stop_on_exit = stop;
                 self.save_config();
@@ -703,7 +820,7 @@ impl DbDockApp {
     // Adding and removing databases
     // -----------------------------------------------------------------------
 
-    fn add_database(&mut self, engine: EngineId, version: String, name: String) {
+    fn add_database(&mut self, engine: EngineId, version: String, name: String, group: String) {
         if !self.config.can_add(engine) {
             return;
         }
@@ -714,6 +831,7 @@ impl DbDockApp {
         if !name.trim().is_empty() {
             db.name = name.trim().to_owned();
         }
+        db.group = group.trim().to_owned();
         // InterBase needs its wizard before it may start.
         if engine == EngineId::InterBase {
             db.settings.enabled = false;
@@ -931,6 +1049,7 @@ impl DbDockApp {
         if outcome == SettingsOutcome::Cancel {
             return;
         }
+        let old = self.db(&id).cloned();
         let Some(db) = self.config.database_mut(&id) else {
             return;
         };
@@ -944,6 +1063,7 @@ impl DbDockApp {
         } else {
             name.to_owned()
         };
+        db.group = draft.group.trim().to_owned();
         let display = db.name.clone();
         self.save_config();
         match outcome {
@@ -951,6 +1071,11 @@ impl DbDockApp {
                 self.start_op(OpKind::Recreate, vec![id], None);
             }
             SettingsOutcome::SaveAndReset => self.reset_and_start(&id),
+            SettingsOutcome::SaveAndUpgrade => {
+                if let Some(old) = old {
+                    self.upgrade_with_data(old);
+                }
+            }
             _ => {
                 // A new name shows on the card right away.
                 if !self.any_running() {
@@ -1116,7 +1241,7 @@ impl DbDockApp {
         self.begin_op(kind, vec![id.to_owned()], None, Some(commands))
     }
 
-    fn begin_op(
+    pub(crate) fn begin_op(
         &mut self,
         kind: OpKind,
         engines: Vec<DbId>,
@@ -1173,6 +1298,7 @@ impl DbDockApp {
             remove_after: None,
             then: Vec::new(),
             pull: None,
+            done_message: None,
         });
         Some(id)
     }
@@ -1219,7 +1345,7 @@ impl DbDockApp {
     }
 
     /// Databases with a server that runs now; snapshots stop and restart it.
-    fn server_up(&self, id: &str) -> bool {
+    pub(crate) fn server_up(&self, id: &str) -> bool {
         self.db(id).is_some_and(|db| db.engine != EngineId::Sqlite) && self.status(id).is_up()
     }
 
@@ -1411,6 +1537,57 @@ impl DbDockApp {
     }
 }
 
+/// The window icon, also used in the tray.
+const APP_ICON: &[u8] = include_bytes!("../assets/icon/dbdock.png");
+
+impl DbDockApp {
+    /// Tray work of a frame: closing hides the window while there is a
+    /// tray icon, menu commands run, and the menu follows the databases.
+    fn tray_frame(&mut self, ctx: &egui::Context) {
+        let Some(tray) = &mut self.tray else {
+            return;
+        };
+        if ctx.input(|i| i.viewport().close_requested()) && !tray.quitting() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+        let entries: Vec<crate::tray::TrayEntry> = self
+            .config
+            .databases
+            .iter()
+            .map(|db| crate::tray::TrayEntry {
+                id: db.id.clone(),
+                name: db.name.clone(),
+                running: self.statuses.get(&db.id).is_some_and(|s| s.is_up()),
+                enabled: db.settings.enabled && db.engine != EngineId::Sqlite,
+            })
+            .collect();
+        let texts = crate::tray::TrayTexts {
+            show: t("tray.show").to_owned(),
+            start_all: t("top.start_all").to_owned(),
+            stop_all: t("top.stop_all").to_owned(),
+            quit: t("tray.quit").to_owned(),
+            tooltip: t("tray.tooltip").to_owned(),
+        };
+        tray.update(&entries, &texts);
+        for command in tray.commands() {
+            let action = match command {
+                crate::tray::TrayCommand::StartAll => Action::StartAllEnabled,
+                crate::tray::TrayCommand::StopAll => Action::StopAll,
+                crate::tray::TrayCommand::Toggle(id) => {
+                    let kind = if self.status(&id).is_up() {
+                        OpKind::Stop
+                    } else {
+                        OpKind::Start
+                    };
+                    Action::Op(kind, vec![id])
+                }
+            };
+            self.apply(ctx, action);
+        }
+    }
+}
+
 impl eframe::App for DbDockApp {
     /// Only the window size and position are persisted (by eframe, in
     /// `window.ron`); the UI state always starts fresh.
@@ -1436,8 +1613,10 @@ impl eframe::App for DbDockApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.process_events();
         let ctx = ui.ctx().clone();
+        self.tray_frame(&ctx);
         self.recheck_updates(&ctx);
         self.recheck_usage(&ctx);
+        self.recheck_stats(&ctx);
         self.poll_images(&ctx);
         let mut actions = Vec::new();
 
@@ -1459,6 +1638,8 @@ impl eframe::App for DbDockApp {
         self.images_window_ui(&ctx, &mut actions);
         self.add_database_ui(&ctx, &mut actions);
         self.remove_database_ui(&ctx, &mut actions);
+        self.import_window_ui(&ctx, &mut actions);
+        self.take_dropped_files(&ctx, &mut actions);
         self.reset_confirm_ui(&ctx, &mut actions);
         self.interbase_wizard_ui(&ctx, &mut actions);
         self.output_window_ui(&ctx);
@@ -1505,6 +1686,9 @@ pub(crate) fn kind_text(kind: OpKind) -> &'static str {
         OpKind::SaveSnapshot => "op.running.save_snapshot",
         OpKind::RestoreSnapshot => "op.running.restore_snapshot",
         OpKind::Duplicate => "op.running.duplicate",
+        OpKind::ExportDump => "op.running.export_dump",
+        OpKind::ImportDump => "op.running.import_dump",
+        OpKind::Upgrade => "op.running.upgrade",
     })
 }
 
@@ -1521,6 +1705,9 @@ fn done_key(kind: OpKind) -> &'static str {
         OpKind::SaveSnapshot => "op.done.save_snapshot",
         OpKind::RestoreSnapshot => "op.done.restore_snapshot",
         OpKind::Duplicate => "op.done.duplicate",
+        OpKind::ExportDump => "op.done.export_dump",
+        OpKind::ImportDump => "op.done.import_dump",
+        OpKind::Upgrade => "op.done.upgrade",
     }
 }
 

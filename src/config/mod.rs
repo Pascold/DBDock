@@ -132,6 +132,9 @@ pub struct Database {
     pub engine: EngineId,
     /// Shown on the card, chosen by the user.
     pub name: String,
+    /// Group or project ("Shop", "Client X"); empty for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
     #[serde(flatten)]
     pub settings: EngineSettings,
 }
@@ -143,6 +146,7 @@ impl Database {
             id: id.into(),
             engine,
             name: name.into(),
+            group: String::new(),
             settings: engine.engine().default_settings(),
         }
     }
@@ -315,6 +319,7 @@ impl AppConfig {
         db.settings.enabled = true;
         db.settings.autostart = false;
         db.name = name;
+        db.group = source.group.clone();
         Some(db)
     }
 
@@ -332,6 +337,19 @@ impl AppConfig {
         }
         self.databases.swap(index, target);
         true
+    }
+
+    /// Groups in use, sorted, each once.
+    pub fn groups(&self) -> Vec<String> {
+        let mut groups: Vec<String> = self
+            .databases
+            .iter()
+            .filter(|db| !db.group.is_empty())
+            .map(|db| db.group.clone())
+            .collect();
+        groups.sort_by_key(|g| g.to_lowercase());
+        groups.dedup();
+        groups
     }
 
     /// Removes a database from the list; its id is never used again.
@@ -446,7 +464,12 @@ fn parse_databases(value: Option<toml::Value>) -> Vec<Database> {
         let Ok(mut table) = toml::Table::try_from(&defaults) else {
             continue;
         };
+        // Left out of the defaults when empty, so not a known key there.
+        let group = entry.get("group").cloned();
         merge_known(&mut table, entry);
+        if let Some(toml::Value::String(group)) = group {
+            table.insert("group".into(), toml::Value::String(group.trim().to_owned()));
+        }
         // Checked above; never taken from the entry as it is.
         table.insert("id".into(), toml::Value::String(id));
         table.insert(
@@ -842,6 +865,37 @@ mod tests {
         // One InterBase only.
         assert!(config.duplicate("interbase", "x".into()).is_none());
         assert!(config.duplicate("nope", "x".into()).is_none());
+    }
+
+    #[test]
+    fn groups_are_kept_and_listed() {
+        let text = r#"
+            config_version = 2
+            [[databases]]
+            id = "postgres"
+            engine = "postgres"
+            name = "Shop DB"
+            group = " Shop "
+            [[databases]]
+            id = "mysql"
+            engine = "mysql"
+            name = "MySQL"
+            group = "Client X"
+            [[databases]]
+            id = "redis"
+            engine = "redis"
+            name = "Cache"
+            group = "Shop"
+        "#;
+        let config = AppConfig::from_toml(text).unwrap();
+        assert_eq!(config.database("postgres").unwrap().group, "Shop");
+        assert_eq!(config.groups(), ["Client X", "Shop"]);
+        let saved = toml::to_string(&config).unwrap();
+        assert!(saved.contains("group = \"Client X\""));
+        assert_eq!(AppConfig::from_toml(&saved).unwrap(), config);
+        // No group: nothing written.
+        let plain = toml::to_string(&AppConfig::default()).unwrap();
+        assert!(!plain.contains("group"));
     }
 
     #[test]

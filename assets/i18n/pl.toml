@@ -22,6 +22,8 @@ check_updates_hint = "Przy starcie pytaj GitHub, czy jest nowsza wersja DBDock (
 update_hint = "Dostępna jest nowa wersja {latest} (masz {current}). Kliknij, aby otworzyć stronę pobierania."
 
 [top]
+start_with_system = "Uruchamiaj DBDock razem z systemem"
+start_with_system_hint = "DBDock startuje ukryty w zasobniku po zalogowaniu (na Linuksie otwiera się okno)."
 more = "Więcej: folder danych, obrazy, eksport, zatrzymywanie przy zamykaniu"
 add_database = "Dodaj bazę"
 add_database_hint = "Dodaj kolejną bazę: drugi PostgreSQL, inną wersję MySQL, …"
@@ -48,6 +50,14 @@ error = "Błąd"
 license_required = "Brak licencji"
 
 [card]
+groups = "Grupy:"
+group_all = "Wszystkie"
+group_start = "Uruchom grupę"
+group_stop = "Zatrzymaj grupę"
+stats = "CPU {cpu} %  ·  RAM {memory} z {limit}"
+stats_hint = "Bieżące zużycie działającego kontenera, odczytywane co 5 sekund. Limit pamięci to ten z ustawień, a bez niego cała pamięć dostępna dla Dockera."
+export_dump = "Zrzut do pliku…"
+import_dump = "Wczytaj plik…"
 more = "Więcej akcji"
 enable = "Włącz"
 enable_hint = "Ta baza jest wyłączona: „Uruchom włączone” ją pomija, a jej kontener jest usunięty. Włącz ją, żeby znów z niej korzystać; dane zostają."
@@ -106,6 +116,9 @@ emulation_other = "Obraz x86-64: działa w emulacji na tym komputerze ARM (wolni
 failed = "Błąd ({names}): {error}"
 
 [op.running]
+export_dump = "Zapisywanie zrzutu"
+import_dump = "Wczytywanie pliku"
+upgrade = "Przenoszenie danych"
 duplicate = "Kopiowanie danych"
 start = "Uruchamianie"
 stop = "Zatrzymywanie"
@@ -118,6 +131,9 @@ save_snapshot = "Zapisywanie kopii"
 restore_snapshot = "Przywracanie kopii"
 
 [op.done]
+export_dump = "Zrzut zapisany: {names}"
+import_dump = "Plik wczytany: {names}"
+upgrade = "Dane przeniesione: {names}"
 duplicate = "Dane skopiowane: {names}"
 start = "Uruchomiono: {names}"
 stop = "Zatrzymano: {names}"
@@ -139,6 +155,7 @@ show_output = "Pokaż wyjście"
 dismiss = "Zamknij"
 
 [app]
+start_with_system_failed = "Nie udało się zmienić uruchamiania z systemem: {error}"
 console_not_running = "Najpierw uruchom {engine}: konsola łączy się z działającą bazą."
 autostarting = "Uruchamiam razem z DBDock: {names}"
 no_config_dir = "Nie można ustalić folderu konfiguracji; używam ./DBDock."
@@ -173,6 +190,9 @@ install_engine = "Zainstaluj Docker Engine na Linuksie"
 check_again = "Sprawdź ponownie"
 
 [settings]
+group_hint = "np. Sklep"
+apply_upgrade = "Zastosuj i przenieś dane"
+apply_upgrade_hint = "Zrzuć dane obecną wersją, uruchom nową i wczytaj do niej zrzut. Jeśli „Kopia przed resetem” jest włączona, najpierw zapisywana jest kopia starych danych."
 memory_none = "bez limitu"
 memory_hint = "Najwięcej, ile może zająć kontener. Puste: bez limitu."
 autostart_label = "Uruchamiaj tę bazę przy starcie DBDock"
@@ -199,6 +219,7 @@ eol = "EOL"
 eol_hint = "End of Life (koniec wsparcia): producent nie wydaje już poprawek dla tej wersji, także poprawek bezpieczeństwa. Wersja nadal działa i nadaje się do testów starszych aplikacji, ale nie do użytku produkcyjnego."
 
 [settings.field]
+group = "Grupa"
 memory = "Limit pamięci"
 autostart = "Uruchamiaj z DBDock"
 name = "Nazwa"
@@ -348,3 +369,25 @@ remove_keep_note = "Dane zostają w Dockerze ({volumes}), skrypty i kopie w fold
 remove_keep_files = "Plik bazy, skrypty i kopie zostają w folderze DBDock."
 remove = "Usuń"
 removed = "Usunięto bazę: {name}"
+
+[dumps]
+export_title = "Zapisz zrzut"
+import_title = "Wczytaj plik do bazy"
+filter = "Zrzuty i skrypty"
+import_heading = "Wczytaj plik do bazy"
+no_target = "Żadna baza tutaj nie wczyta takiego pliku. PostgreSQL przyjmuje .sql i .dump, MySQL i MariaDB .sql, SQL Server .sql i .bak, Firebird .sql i .fbk, SQLite .sql, MongoDB .js i archiwa (.gz)."
+target = "Baza:"
+replaces = "Kopia zapasowa zastąpi wszystkie dane tej bazy."
+clean = "Najpierw wyczyść bazę"
+clean_warning = "Wszystkie obecne dane tej bazy zostaną usunięte przed wczytaniem pliku."
+import_note = "Zatrzymana baza zostanie uruchomiona. Okno wyjścia pokazuje komunikaty narzędzi bazy."
+import = "Wczytaj"
+no_data = "{name} nie ma jeszcze danych: najpierw je utwórz."
+exported = "Zrzut zapisany: {path}"
+imported = "Wczytano {file} do {name}"
+upgraded = "{name} działa w wersji {version} z danymi. Zrzut zostaje w {path}"
+
+[tray]
+show = "Pokaż DBDock"
+quit = "Zamknij DBDock"
+tooltip = "DBDock: kliknij, aby otworzyć"

@@ -15,6 +15,9 @@ pub struct SettingsDraft {
     pub engine: EngineId,
     /// Name shown on the card.
     pub name: String,
+    /// Group or project, see [`Database::group`].
+    pub group: String,
+    original_group: String,
     pub settings: EngineSettings,
     /// Name and settings as they were when the window opened.
     original_name: String,
@@ -39,6 +42,8 @@ pub enum SettingsOutcome {
     SaveAndRecreate,
     /// Save, delete the data and start fresh.
     SaveAndReset,
+    /// Save and move the data to the new version through a dump.
+    SaveAndUpgrade,
 }
 
 impl SettingsDraft {
@@ -47,6 +52,8 @@ impl SettingsDraft {
             db: db.id.clone(),
             engine: db.engine,
             name: db.name.clone(),
+            group: db.group.clone(),
+            original_group: db.group.clone(),
             settings: db.settings.clone(),
             original_name: db.name.clone(),
             original: db.settings.clone(),
@@ -91,7 +98,8 @@ impl SettingsDraft {
             .unwrap_or_else(|| Database::new(id, self.db.clone(), self.name.clone()));
         let issues = validate::validate_engine(config, &db, &self.settings, |_| free);
         let has_errors = issues.iter().any(|i| i.severity() == Severity::Error);
-        let name_changed = self.name.trim() != self.original_name;
+        let name_changed =
+            self.name.trim() != self.original_name || self.group.trim() != self.original_group;
         let changed = self.settings != self.original || name_changed;
         let credentials_changed = self.settings.credentials_differ(&self.original);
         // Existing data may not open in another version (always so for a
@@ -131,6 +139,29 @@ impl SettingsDraft {
                             );
                         });
                         ui.end_row();
+                        ui.label(t("settings.field.group"));
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.group)
+                                    .hint_text(t("settings.group_hint"))
+                                    .desired_width(160.0),
+                            );
+                            let groups = config.groups();
+                            if !groups.is_empty() {
+                                egui::ComboBox::from_id_salt("settings-group")
+                                    .selected_text(t("settings.suggestions"))
+                                    .show_ui(ui, |ui| {
+                                        for group in groups {
+                                            ui.selectable_value(
+                                                &mut self.group,
+                                                group.clone(),
+                                                group,
+                                            );
+                                        }
+                                    });
+                            }
+                        });
+                        ui.end_row();
                         for &field in engine.fields() {
                             self.field_row(ui, field, &issues);
                         }
@@ -163,6 +194,18 @@ impl SettingsDraft {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let can_save = changed && !has_errors;
                         if status.is_created() {
+                            if version_changed
+                                && crate::dumps::dump_extension(id).is_some()
+                                && ui
+                                    .add_enabled(
+                                        can_save,
+                                        egui::Button::new(t("settings.apply_upgrade")),
+                                    )
+                                    .on_hover_text(t("settings.apply_upgrade_hint"))
+                                    .clicked()
+                            {
+                                outcome = SettingsOutcome::SaveAndUpgrade;
+                            }
                             if (credentials_changed || version_changed)
                                 && ui
                                     .add_enabled(

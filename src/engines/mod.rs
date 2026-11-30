@@ -2,7 +2,7 @@
 //!
 //! Each engine lives in its own module and implements [`Engine`].
 
-mod firebird;
+pub mod firebird;
 pub mod interbase;
 mod mariadb;
 mod mongodb;

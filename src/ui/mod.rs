@@ -3,6 +3,7 @@
 pub mod cards;
 pub mod databases;
 pub mod docker_missing;
+pub mod dumps;
 pub mod images;
 pub mod interbase;
 pub mod settings;
@@ -78,6 +79,15 @@ impl DbDockApp {
                             .changed()
                         {
                             actions.push(Action::SetStopOnExit(stop));
+                        }
+                        if let Some(mut on) = self.start_with_system {
+                            if ui
+                                .checkbox(&mut on, t("top.start_with_system"))
+                                .on_hover_text(t("top.start_with_system_hint"))
+                                .changed()
+                            {
+                                actions.push(Action::SetStartWithSystem(on));
+                            }
                         }
                     });
                     // Sun in the dark theme (switch to light), moon in the

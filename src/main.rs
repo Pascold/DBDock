@@ -18,6 +18,12 @@ fn main() -> eframe::Result {
     if let Ok(icon) = eframe::icon_data::from_png_bytes(ICON) {
         viewport = viewport.with_icon(Arc::new(icon));
     }
+    // Started with the system: stay in the tray (Windows and macOS).
+    if cfg!(any(windows, target_os = "macos"))
+        && std::env::args().any(|a| a == dbdock::tray::autostart::HIDDEN_ARG)
+    {
+        viewport = viewport.with_visible(false);
+    }
     // Remember the window size and position next to config.toml.
     let persistence_path =
         dbdock::paths::AppPaths::detect().map(|paths| paths.base().join("window.ron"));

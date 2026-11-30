@@ -45,6 +45,20 @@ masz go zainstalowanego.
   trzeba niczego instalować na komputerze.
 - **Duplikuj**: nowa baza z tymi samymi ustawieniami i kopią danych, na
   przykład żeby mieć „przed migracją” obok „po migracji”.
+- **Zrzuty**: przeciągnij na okno plik `.sql`, `.dump`, `.bak`, `.fbk` albo
+  plik MongoDB, żeby wczytać go do bazy, albo zapisz zrzut bazy do pliku
+  (`pg_dump`, `mysqldump`, `BACKUP DATABASE`, `gbak`, `sqlite3 .dump`,
+  `mongodump`) przez **Zrzut do pliku**. W przeciwieństwie do kopii zrzuty
+  działają między wersjami i da się je komuś wysłać.
+- **Przeniesienie danych na nową wersję**: po zmianie wersji
+  w **Ustawieniach** przycisk **Zastosuj i przenieś dane** robi zrzut starą
+  wersją i wczytuje go do nowej, na przykład PostgreSQL 13 → 17.
+- **Ikona w zasobniku** (Windows i macOS): zamknięcie okna chowa DBDock do
+  zasobnika, a z menu ikony uruchomisz i zatrzymasz bazy. DBDock może też
+  startować razem z systemem.
+- **Zużycie CPU i pamięci** każdej działającej bazy na jej karcie.
+- **Grupy**: przypisz bazy do grup, np. „Sklep” albo „Klient X” (także od
+  razu przy dodawaniu), pokaż jedną grupę i uruchom albo zatrzymaj ją naraz.
 - **Limit pamięci** dla każdej bazy w jej **Ustawieniach** (SQL Server
   potrzebuje co najmniej 2048 MB).
 - **Filtr i widok listy**: przy wielu bazach filtruj je po nazwie, silniku,

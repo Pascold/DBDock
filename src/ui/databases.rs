@@ -15,6 +15,8 @@ pub struct AddDatabase {
     pub version: String,
     /// Empty: the suggested name.
     pub name: String,
+    /// Group or project; empty for none.
+    pub group: String,
 }
 
 impl AddDatabase {
@@ -28,6 +30,7 @@ impl AddDatabase {
             engine,
             version: engine.engine().default_settings().version,
             name: String::new(),
+            group: String::new(),
         }
     }
 }
@@ -133,6 +136,30 @@ impl DbDockApp {
                                 .desired_width(220.0),
                         );
                         ui.end_row();
+
+                        ui.label(t("settings.field.group"));
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut window.group)
+                                    .hint_text(t("settings.group_hint"))
+                                    .desired_width(160.0),
+                            );
+                            let groups = config.groups();
+                            if !groups.is_empty() {
+                                egui::ComboBox::from_id_salt("add-group")
+                                    .selected_text(t("settings.suggestions"))
+                                    .show_ui(ui, |ui| {
+                                        for group in groups {
+                                            ui.selectable_value(
+                                                &mut window.group,
+                                                group.clone(),
+                                                group,
+                                            );
+                                        }
+                                    });
+                            }
+                        });
+                        ui.end_row();
                     });
                 ui.add_space(6.0);
                 let port = if preview.settings.port == 0 {
@@ -161,6 +188,7 @@ impl DbDockApp {
                             window.engine,
                             window.version.clone(),
                             window.name.clone(),
+                            window.group.clone(),
                         ));
                     }
                     if ui.button(t("common.cancel")).clicked() {
