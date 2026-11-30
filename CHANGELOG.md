@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-30
+
 ### Added
 
 - **Load a file into a database**: drop it on the window or use **Load
@@ -14,14 +16,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`pg_restore`), MySQL and MariaDB `.sql`, SQL Server `.sql` and `.bak`
   (restored with the files moved and the user mapped again), Firebird `.sql`
   and `.fbk` (`gbak`), SQLite `.sql`, MongoDB `.js` and `mongodump`
-  archives. The database can be emptied first; a stopped one is started.
+  archives; collections of a MongoDB archive land in the card's database
+  whatever database they were dumped from. The database can be emptied
+  first; a stopped one is started. The window says why InterBase and Redis
+  are not offered.
 - **Dump to file** in a card's menu: `pg_dump`, `mysqldump` /
   `mariadb-dump`, `BACKUP DATABASE`, `gbak`, `sqlite3 .dump` or `mongodump`
   into a file you pick.
 - **Apply and move data** in Settings after a version change: a snapshot of
   the old data (with "Snapshot before reset"), a dump by the old version,
   fresh data for the new one and the dump loaded into it. The dump stays in
-  `dumps/<id>` in the data folder.
+  `dumps/<id>` in the data folder (**Open dumps folder** in the card's menu;
+  removed with the database when its data is deleted too).
 - **Tray icon** on Windows and macOS: closing the window hides DBDock in
   the tray; its menu shows the window, starts or stops each database, all
   of them, or quits. **Start DBDock with the system** in the top bar menu
@@ -284,7 +290,8 @@ old versions, and clearer InterBase license handling.
 - Release builds for Windows x86_64, Linux x86_64 and macOS (x86_64, aarch64)
   with SHA-256 checksums.
 
-[Unreleased]: https://github.com/Pascold/DBDock/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Pascold/DBDock/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Pascold/DBDock/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Pascold/DBDock/compare/v0.1.7...v0.2.0
 [0.1.7]: https://github.com/Pascold/DBDock/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/Pascold/DBDock/compare/v0.1.5...v0.1.6
