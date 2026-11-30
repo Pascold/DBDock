@@ -14,6 +14,9 @@ use crate::dumps;
 use crate::engines::EngineId;
 use crate::i18n::{t, tf};
 
+/// Compose file of the old version while data moves to a new one.
+pub const PREVIOUS_COMPOSE: &str = "docker-compose.previous.yml";
+
 /// A file waiting to be read into a database.
 pub struct ImportWindow {
     pub file: PathBuf,
@@ -193,6 +196,9 @@ impl DbDockApp {
                 .copied()
             else {
                 ui.add(egui::Label::new(t("dumps.no_target")).wrap());
+                ui.add(
+                    egui::Label::new(RichText::new(t("dumps.unsupported")).weak().small()).wrap(),
+                );
                 ui.add_space(8.0);
                 if ui.button(t("common.cancel")).clicked() {
                     close = true;
@@ -227,6 +233,7 @@ impl DbDockApp {
             }
             ui.add_space(4.0);
             ui.add(egui::Label::new(RichText::new(t("dumps.import_note")).weak().small()).wrap());
+            ui.add(egui::Label::new(RichText::new(t("dumps.unsupported")).weak().small()).wrap());
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 let busy = busy_ids.contains(&selected.id);
@@ -273,7 +280,7 @@ impl DbDockApp {
         if let Some(db) = previous.database_mut(&id) {
             *db = old.clone();
         }
-        let previous_file = self.paths.base().join("docker-compose.previous.yml");
+        let previous_file = self.paths.base().join(PREVIOUS_COMPOSE);
         if let Err(e) = crate::config::write_atomic(
             &previous_file,
             crate::compose::generate(&previous, &ctx).as_bytes(),
@@ -283,7 +290,7 @@ impl DbDockApp {
         }
         let old_version = crate::docker::status::data_version(&old, &self.containers);
         let stamp = crate::snapshots::file_stamp(crate::snapshots::now());
-        let dir = self.paths.base().join("dumps").join(&id);
+        let dir = self.paths.dumps_dir(&id);
         if let Err(e) = std::fs::create_dir_all(&dir) {
             self.toasts.error(tf(
                 "app.create_dir_failed",

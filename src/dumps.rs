@@ -242,11 +242,14 @@ fn import_script(db: &Database, ext: &str, target: &str, clean: bool) -> Option<
             let run = if ext == "js" {
                 format!("mongosh --quiet {MONGO_AUTH} {name} --file {target}\n")
             } else {
-                // Archives written with --gzip start with 1f 8b.
+                // Archives written with --gzip start with 1f 8b. The
+                // collections land in this card's database, whatever
+                // database they were dumped from.
                 format!(
                     "gz=\n\
                      if [ \"$(head -c 2 {target} | od -An -tx1 | tr -d ' \\n')\" = 1f8b ]; then gz=--gzip; fi\n\
-                     mongorestore --quiet {MONGO_AUTH} $gz --archive={target} --drop\n"
+                     mongorestore --quiet {MONGO_AUTH} $gz --archive={target} --drop \
+                     --nsFrom '$db$.$coll$' --nsTo '{name}.$coll$'\n"
                 )
             };
             format!("{wait}{clean}{run}")

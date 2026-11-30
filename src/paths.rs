@@ -69,6 +69,11 @@ impl AppPaths {
         self.base.join("init").join(id)
     }
 
+    /// Dumps kept when the data of a database moved to a new version.
+    pub fn dumps_dir(&self, id: &str) -> PathBuf {
+        self.base.join("dumps").join(id)
+    }
+
     /// Saved copies of a database's data, see [`crate::snapshots`].
     pub fn snapshots_dir(&self, id: &str) -> PathBuf {
         self.base.join("snapshots").join(id)

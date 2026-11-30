@@ -55,7 +55,8 @@ you, so you don't need to know Docker. You only need to have it installed.
   and loads it into the new one, for example PostgreSQL 13 to 17.
 - **Tray icon** (Windows and macOS): closing the window hides DBDock in the
   tray, whose menu starts and stops databases. DBDock can also start with
-  the system.
+  the system. (On macOS this has not been tried on a real Mac yet; please
+  report what you see.)
 - **Live CPU and memory** of each running database on its card.
 - **Groups**: put databases into groups such as "Shop" or "Client X" (also
   right when adding them), show one group and start or stop it at once.

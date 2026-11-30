@@ -55,7 +55,8 @@ masz go zainstalowanego.
   wersją i wczytuje go do nowej, na przykład PostgreSQL 13 → 17.
 - **Ikona w zasobniku** (Windows i macOS): zamknięcie okna chowa DBDock do
   zasobnika, a z menu ikony uruchomisz i zatrzymasz bazy. DBDock może też
-  startować razem z systemem.
+  startować razem z systemem. (Na macOS nie było to jeszcze sprawdzone na
+  prawdziwym Macu; daj znać, jak działa.)
 - **Zużycie CPU i pamięci** każdej działającej bazy na jej karcie.
 - **Grupy**: przypisz bazy do grup, np. „Sklep” albo „Klient X” (także od
   razu przy dodawaniu), pokaż jedną grupę i uruchom albo zatrzymaj ją naraz.

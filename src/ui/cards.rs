@@ -607,6 +607,10 @@ impl DbDockApp {
         {
             actions.push(Action::ImportDump(Some(key.clone()), None));
         }
+        if crate::dumps::dump_extension(id).is_some() && menu_item(ui, true, t("card.dumps_folder"))
+        {
+            actions.push(Action::OpenFolder(self.paths.dumps_dir(key)));
+        }
         if menu_item(ui, !busy && self.config.can_add(id), t("card.duplicate")) {
             actions.push(Action::DuplicateDatabase(key.clone()));
         }

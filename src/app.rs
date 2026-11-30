@@ -580,6 +580,15 @@ impl DbDockApp {
             }
         }
         self.update_statuses();
+        // The compose file of the old version is only needed while moving.
+        let succeeded = self
+            .operations
+            .iter()
+            .any(|o| o.id == id && matches!(o.result, Some(Ok(()))));
+        if kind == OpKind::Upgrade && succeeded {
+            let _ =
+                std::fs::remove_file(self.paths.base().join(crate::ui::dumps::PREVIOUS_COMPOSE));
+        }
         if matches!(kind, OpKind::SaveSnapshot | OpKind::RestoreSnapshot) {
             self.refresh_snapshots();
         }
@@ -991,6 +1000,7 @@ impl DbDockApp {
                 self.paths.scripts_dir(&db.id),
                 self.paths.init_dir(&db.id),
                 self.paths.snapshots_dir(&db.id),
+                self.paths.dumps_dir(&db.id),
             ];
             if db.engine == EngineId::Sqlite {
                 dirs.push(self.paths.sqlite_dir(&db.id));
