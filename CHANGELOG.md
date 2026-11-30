@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Engine badges are drawn with a gradient in the engine colour, a soft
+  shadow and a small database cylinder next to the letters.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

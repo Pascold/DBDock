@@ -2,7 +2,7 @@
 
 use egui::{Color32, CornerRadius, RichText, Stroke, Vec2};
 
-use super::theme::{engine_color, engine_monogram, status_color, ERROR_COLOR, WARNING_COLOR};
+use super::theme::{engine_color, paint_engine_badge, status_color, ERROR_COLOR, WARNING_COLOR};
 use crate::app::{Action, DbDockApp};
 use crate::config::{Database, View};
 use crate::docker::diagnose::Diagnosis;
@@ -606,30 +606,14 @@ fn diagnosis_ui(
 
 /// Coloured rounded square with the engine monogram.
 fn badge(ui: &mut egui::Ui, id: EngineId) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(36.0), egui::Sense::hover());
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(8), engine_color(id));
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        engine_monogram(id),
-        egui::FontId::proportional(15.0),
-        Color32::WHITE,
-    );
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(38.0), egui::Sense::hover());
+    paint_engine_badge(ui.painter(), rect, id);
 }
 
 /// Smaller badge for the list view.
 fn small_badge(ui: &mut egui::Ui, id: EngineId) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(24.0), egui::Sense::hover());
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(5), engine_color(id));
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        engine_monogram(id),
-        egui::FontId::proportional(11.0),
-        Color32::WHITE,
-    );
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::hover());
+    paint_engine_badge(ui.painter(), rect, id);
 }
 
 /// "PostgreSQL 17  ·  port 5432  ·  starts with DBDock" under the name. The
