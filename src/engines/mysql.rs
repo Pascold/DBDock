@@ -1,4 +1,4 @@
-use super::{defaults, mysql_family_connection, ConnectionInfo, Engine, EngineId, Field};
+use super::{defaults, mysql_family_connection, ConnectionInfo, Engine, EngineId, Field, Variant};
 use crate::compose::{self, ComposeContext, Yaml};
 use crate::config::{Database, EngineSettings};
 use crate::paths::AppPaths;
@@ -23,11 +23,13 @@ impl Engine for MySql {
             lan_access: false,
             autostart: false,
             memory_mb: 0,
+            ..EngineSettings::default()
         }
     }
 
     fn fields(&self) -> &'static [Field] {
         &[
+            Field::Image,
             Field::Version,
             Field::Port,
             Field::Database,
@@ -38,6 +40,9 @@ impl Engine for MySql {
             Field::LanAccess,
             Field::Memory,
             Field::Autostart,
+            Field::Timezone,
+            Field::Collation,
+            Field::Parameters,
         ]
     }
 
@@ -54,8 +59,34 @@ impl Engine for MySql {
         Some("root")
     }
 
-    fn image(&self, s: &EngineSettings) -> String {
-        format!("mysql:{}", s.version)
+    fn repository(&self) -> &'static str {
+        "mysql"
+    }
+
+    fn variants(&self) -> &'static [Variant] {
+        &[Variant {
+            repository: "percona/percona-server",
+            label: "Percona Server",
+            tags: &["8.4", "8.0"],
+        }]
+    }
+
+    fn collation_suggestions(&self) -> &'static [&'static str] {
+        &[
+            "utf8mb4_0900_ai_ci",
+            "utf8mb4_pl_0900_ai_ci",
+            "utf8mb4_0900_as_cs",
+            "utf8mb4_unicode_ci",
+            "utf8mb4_bin",
+        ]
+    }
+
+    fn parameters_example(&self) -> &'static str {
+        "max_connections=300"
+    }
+
+    fn server_args(&self, s: &EngineSettings) -> Vec<String> {
+        super::mysql_family_args(s)
     }
 
     fn services(&self, db: &Database, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {

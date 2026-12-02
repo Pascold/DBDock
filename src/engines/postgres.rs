@@ -1,4 +1,4 @@
-use super::{defaults, url, ConnectionInfo, Engine, EngineId, Field, HOST};
+use super::{defaults, url, ConnectionInfo, Engine, EngineId, Field, Variant, HOST};
 use crate::compose::{self, ComposeContext, Yaml};
 use crate::config::{Database, EngineSettings};
 use crate::paths::AppPaths;
@@ -23,11 +23,13 @@ impl Engine for Postgres {
             lan_access: false,
             autostart: false,
             memory_mb: 0,
+            ..EngineSettings::default()
         }
     }
 
     fn fields(&self) -> &'static [Field] {
         &[
+            Field::Image,
             Field::Version,
             Field::Port,
             Field::Database,
@@ -37,6 +39,9 @@ impl Engine for Postgres {
             Field::LanAccess,
             Field::Memory,
             Field::Autostart,
+            Field::Timezone,
+            Field::Collation,
+            Field::Parameters,
         ]
     }
 
@@ -49,8 +54,65 @@ impl Engine for Postgres {
         &["14", "13"]
     }
 
-    fn image(&self, s: &EngineSettings) -> String {
-        format!("postgres:{}", s.version)
+    fn repository(&self) -> &'static str {
+        "postgres"
+    }
+
+    fn variants(&self) -> &'static [Variant] {
+        &[
+            Variant {
+                repository: "postgis/postgis",
+                label: "PostGIS",
+                tags: &["18-3.7", "17-3.7", "16-3.7", "15-3.7", "14-3.7"],
+            },
+            Variant {
+                repository: "pgvector/pgvector",
+                label: "pgvector",
+                tags: &["pg18", "pg17", "pg16", "pg15", "pg14"],
+            },
+            Variant {
+                repository: "timescale/timescaledb",
+                label: "TimescaleDB",
+                tags: &["latest-pg18", "latest-pg17", "latest-pg16", "latest-pg15"],
+            },
+        ]
+    }
+
+    fn collation_suggestions(&self) -> &'static [&'static str] {
+        &["pl-PL", "en-US", "de-DE", "fr-FR", "cs-CZ", "und"]
+    }
+
+    fn parameters_example(&self) -> &'static str {
+        "max_connections=200"
+    }
+
+    fn server_args(&self, s: &EngineSettings) -> Vec<String> {
+        let mut args = Vec::new();
+        let timezone = s.timezone.trim();
+        if !timezone.is_empty() {
+            args.extend(["-c".to_owned(), format!("timezone={timezone}")]);
+        }
+        for (name, value) in s.parameter_pairs() {
+            args.extend(["-c".to_owned(), format!("{name}={value}")]);
+        }
+        args
+    }
+
+    fn server_env(&self, s: &EngineSettings) -> Vec<(&'static str, String)> {
+        let mut env = Vec::new();
+        let timezone = s.timezone.trim();
+        if !timezone.is_empty() {
+            env.push(("TZ", timezone.to_owned()));
+        }
+        // ICU collations need no operating system locales (PostgreSQL 15+).
+        let collation = s.collation.trim();
+        if !collation.is_empty() {
+            env.push((
+                "POSTGRES_INITDB_ARGS",
+                format!("--locale-provider=icu --icu-locale={collation}"),
+            ));
+        }
+        env
     }
 
     fn services(&self, db: &Database, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {
@@ -140,14 +202,29 @@ impl Engine for Postgres {
 /// to a versioned folder under `/var/lib/postgresql`, which must be mounted
 /// as a whole. Non-numeric tags (`latest`, `alpine`) are treated as newest.
 pub fn data_dir(version: &str) -> &'static str {
-    let major = version
-        .split(|c: char| !c.is_ascii_digit())
-        .next()
-        .and_then(|digits| digits.parse::<u32>().ok());
-    match major {
+    match major_version(version) {
         Some(major) if major < 18 => "/var/lib/postgresql/data",
         _ => "/var/lib/postgresql",
     }
+}
+
+/// Major PostgreSQL version of an image tag: `17` of `17.4-alpine`,
+/// `17-3.7` (PostGIS), `pg17` (pgvector) and `latest-pg17` (TimescaleDB).
+pub fn major_version(tag: &str) -> Option<u32> {
+    let tag = tag.trim();
+    let digits = |s: &str| -> Option<u32> {
+        let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+        s[..end].parse().ok()
+    };
+    if let Some(n) = tag.find("pg").and_then(|i| digits(&tag[i + 2..])) {
+        return Some(n);
+    }
+    let start = tag.find(|c: char| c.is_ascii_digit())?;
+    // `latest`, `alpine3.20`: a word first means no version in front.
+    if start > 0 && !tag[..start].ends_with('-') {
+        return None;
+    }
+    digits(&tag[start..])
 }
 
 #[cfg(test)]
@@ -164,6 +241,49 @@ mod tests {
         assert_eq!(data_dir("19beta1"), "/var/lib/postgresql");
         assert_eq!(data_dir("latest"), "/var/lib/postgresql");
         assert_eq!(data_dir("alpine"), "/var/lib/postgresql");
+        // Variants.
+        assert_eq!(data_dir("17-3.7"), "/var/lib/postgresql/data");
+        assert_eq!(data_dir("18-3.7"), "/var/lib/postgresql");
+        assert_eq!(data_dir("pg17"), "/var/lib/postgresql/data");
+        assert_eq!(data_dir("pg18"), "/var/lib/postgresql");
+        assert_eq!(data_dir("latest-pg16"), "/var/lib/postgresql/data");
+        assert_eq!(data_dir("0.8.1-pg17"), "/var/lib/postgresql/data");
+        assert_eq!(major_version("alpine3.20"), None);
+    }
+
+    #[test]
+    fn server_settings_become_arguments_and_environment() {
+        let mut s = Postgres.default_settings();
+        assert!(Postgres.server_args(&s).is_empty());
+        assert!(Postgres.server_env(&s).is_empty());
+        s.timezone = "Europe/Warsaw".into();
+        s.collation = "pl-PL".into();
+        s.parameters = "max_connections = 200\n\n# comment\nwork_mem=8MB\n".into();
+        assert_eq!(
+            Postgres.server_args(&s),
+            [
+                "-c",
+                "timezone=Europe/Warsaw",
+                "-c",
+                "max_connections=200",
+                "-c",
+                "work_mem=8MB"
+            ]
+        );
+        assert_eq!(
+            Postgres.server_env(&s),
+            [
+                ("TZ", "Europe/Warsaw".to_owned()),
+                (
+                    "POSTGRES_INITDB_ARGS",
+                    "--locale-provider=icu --icu-locale=pl-PL".to_owned()
+                )
+            ]
+        );
+        s.image = "pgvector/pgvector".into();
+        s.version = "pg17".into();
+        assert_eq!(Postgres.image(&s), "pgvector/pgvector:pg17");
+        assert_eq!(Postgres.tag_suggestions(&s)[0], "pg18");
     }
 
     #[test]

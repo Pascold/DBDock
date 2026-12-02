@@ -23,11 +23,13 @@ impl Engine for MariaDb {
             lan_access: false,
             autostart: false,
             memory_mb: 0,
+            ..EngineSettings::default()
         }
     }
 
     fn fields(&self) -> &'static [Field] {
         &[
+            Field::Image,
             Field::Version,
             Field::Port,
             Field::Database,
@@ -38,6 +40,9 @@ impl Engine for MariaDb {
             Field::LanAccess,
             Field::Memory,
             Field::Autostart,
+            Field::Timezone,
+            Field::Collation,
+            Field::Parameters,
         ]
     }
 
@@ -54,8 +59,26 @@ impl Engine for MariaDb {
         Some("root")
     }
 
-    fn image(&self, s: &EngineSettings) -> String {
-        format!("mariadb:{}", s.version)
+    fn repository(&self) -> &'static str {
+        "mariadb"
+    }
+
+    fn collation_suggestions(&self) -> &'static [&'static str] {
+        &[
+            "utf8mb4_uca1400_ai_ci",
+            "utf8mb4_polish_ci",
+            "utf8mb4_unicode_ci",
+            "utf8mb4_general_ci",
+            "utf8mb4_bin",
+        ]
+    }
+
+    fn parameters_example(&self) -> &'static str {
+        "max_connections=300"
+    }
+
+    fn server_args(&self, s: &EngineSettings) -> Vec<String> {
+        super::mysql_family_args(s)
     }
 
     fn services(&self, db: &Database, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {

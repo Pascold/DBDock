@@ -11,6 +11,7 @@ pub mod dumps;
 pub mod engines;
 pub mod i18n;
 pub mod paths;
+pub mod setup;
 pub mod snapshots;
 pub mod terminal;
 pub mod tray;

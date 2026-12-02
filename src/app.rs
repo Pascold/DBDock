@@ -84,7 +84,10 @@ pub enum Action {
     /// Run the user's scripts on the existing database.
     RunScripts(DbId),
     OpenSnapshots(DbId),
-    SaveSnapshot(DbId),
+    /// Save a snapshot with this description (may be empty).
+    SaveSnapshot(DbId, String),
+    /// Change the description of a snapshot: database, snapshot, text.
+    SetSnapshotNote(DbId, String, String),
     /// Engine and snapshot name.
     RestoreSnapshot(DbId, String),
     DeleteSnapshot(DbId, String),
@@ -142,6 +145,12 @@ pub enum Action {
     SetStartWithSystem(bool),
     /// Start (`true`) or stop the enabled databases of a group.
     StartGroup(String, bool),
+    /// Save the databases (of the shown group) to a setup file.
+    ExportSetup,
+    /// Pick a setup file and show its databases.
+    ImportSetup,
+    /// Add the ticked databases of the setup window.
+    AddSetup,
 }
 
 pub struct DbDockApp {
@@ -165,6 +174,7 @@ pub struct DbDockApp {
     pub(crate) images_window: Option<crate::ui::images::ImagesWindow>,
     pub(crate) confirm_reset: Option<DbId>,
     pub(crate) add_window: Option<crate::ui::databases::AddDatabase>,
+    pub(crate) setup_window: Option<crate::ui::setup::SetupWindow>,
     pub(crate) confirm_remove: Option<crate::ui::databases::RemoveDatabase>,
     /// A file waiting to be read into a database (dropped or picked).
     pub(crate) import_window: Option<crate::ui::dumps::ImportWindow>,
@@ -194,8 +204,11 @@ pub struct DbDockApp {
     pub(crate) filter: String,
     /// Group shown alone, if one is picked (not saved).
     pub(crate) group_filter: Option<String>,
-    /// Icon in the system tray (Windows and macOS).
+    /// Icon in the system tray.
     tray: Option<crate::tray::Tray>,
+    /// Started with the system on Linux: hide the window when the tray
+    /// icon shows, until this time.
+    hide_into_tray: Option<std::time::Instant>,
     /// Whether DBDock starts with the system (`None`: unknown here).
     pub(crate) start_with_system: Option<bool>,
     usage_checked: Option<Instant>,
@@ -223,6 +236,10 @@ impl DbDockApp {
             cc.egui_ctx
                 .send_viewport_cmd(egui::ViewportCommand::Visible(true));
         }
+        // Linux: the window opens, and goes to the tray once a tray host has
+        // taken the icon (if one does soon).
+        let hide_into_tray = (hidden && cfg!(target_os = "linux") && tray.is_some())
+            .then(|| std::time::Instant::now() + std::time::Duration::from_secs(10));
         i18n::set_language(config.language.unwrap_or_else(i18n::system_language));
         let update_rx = config
             .check_updates
@@ -249,6 +266,7 @@ impl DbDockApp {
             images_window: None,
             confirm_reset: None,
             add_window: None,
+            setup_window: None,
             confirm_remove: None,
             import_window: None,
             drop_target: std::cell::RefCell::new(None),
@@ -266,6 +284,7 @@ impl DbDockApp {
             filter: String::new(),
             group_filter: None,
             tray,
+            hide_into_tray,
             start_with_system: crate::tray::autostart::enabled(),
             usage_checked: None,
             usage_stale: false,
@@ -515,7 +534,7 @@ impl DbDockApp {
         self.start_op(OpKind::Start, ids, None);
     }
 
-    fn update_statuses(&mut self) {
+    pub(crate) fn update_statuses(&mut self) {
         self.statuses = self
             .config
             .databases
@@ -655,7 +674,15 @@ impl DbDockApp {
                         Some(crate::ui::snapshots::SnapshotsWindow::new(db, &self.paths));
                 }
             }
-            Action::SaveSnapshot(id) => self.save_snapshot(&id),
+            Action::SaveSnapshot(id, note) => self.save_snapshot(&id, &note),
+            Action::SetSnapshotNote(id, name, note) => {
+                if let Some(snapshot) = self.find_snapshot(&id, &name) {
+                    if let Err(e) = crate::snapshots::set_note(&snapshot, &note) {
+                        self.toasts.error(e.to_string());
+                    }
+                }
+                self.refresh_snapshots();
+            }
             Action::RestoreSnapshot(id, name) => self.restore_snapshot(&id, &name),
             Action::DeleteSnapshot(id, name) => self.delete_snapshot(&id, &name),
             Action::ExportSnapshot(id, name) => self.export_snapshot(ctx, &id, &name),
@@ -695,6 +722,9 @@ impl DbDockApp {
             }
             Action::OpenFolder(path) => self.open_folder(&path),
             Action::ExportCompose => self.export_compose(),
+            Action::ExportSetup => self.export_setup(),
+            Action::ImportSetup => self.import_setup(),
+            Action::AddSetup => self.add_setup(),
             Action::OpenInterBaseWizard => self.apply_interbase_wizard(),
             Action::OpenTerminal(command) => {
                 if let Err(e) = crate::terminal::open_with_command(&command) {
@@ -1359,7 +1389,7 @@ impl DbDockApp {
         self.db(id).is_some_and(|db| db.engine != EngineId::Sqlite) && self.status(id).is_up()
     }
 
-    fn save_snapshot(&mut self, id: &str) {
+    fn save_snapshot(&mut self, id: &str, note: &str) {
         let Some(db) = self.db(id).cloned() else {
             return;
         };
@@ -1377,6 +1407,11 @@ impl DbDockApp {
                 return;
             }
         };
+        if !note.trim().is_empty() {
+            if let Err(e) = crate::snapshots::set_note(&snapshot, note) {
+                self.toasts.error(e.to_string());
+            }
+        }
         let owner = ComposeContext::for_host(&self.paths).owner;
         let commands = crate::snapshots::save_commands(
             &self.paths,
@@ -1551,15 +1586,32 @@ impl DbDockApp {
 const APP_ICON: &[u8] = include_bytes!("../assets/icon/dbdock.png");
 
 impl DbDockApp {
-    /// Tray work of a frame: closing hides the window while there is a
-    /// tray icon, menu commands run, and the menu follows the databases.
+    /// Closing the window hides it while there is a tray icon.
+    fn tray_close(&self, ctx: &egui::Context) {
+        let Some(tray) = &self.tray else {
+            return;
+        };
+        if ctx.input(|i| i.viewport().close_requested()) && !tray.quitting() && tray.available() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            tray.hide_window(ctx);
+        }
+    }
+
+    /// Tray work, also while the window is hidden: menu commands run, and
+    /// the menu follows the databases.
     fn tray_frame(&mut self, ctx: &egui::Context) {
         let Some(tray) = &mut self.tray else {
             return;
         };
-        if ctx.input(|i| i.viewport().close_requested()) && !tray.quitting() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        if let Some(deadline) = self.hide_into_tray {
+            if tray.available() {
+                tray.hide_window(ctx);
+                self.hide_into_tray = None;
+            } else if std::time::Instant::now() > deadline {
+                self.hide_into_tray = None;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            }
         }
         let entries: Vec<crate::tray::TrayEntry> = self
             .config
@@ -1620,10 +1672,17 @@ impl eframe::App for DbDockApp {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    /// Runs before every frame and, unlike [`Self::ui`], also while the
+    /// window is hidden in the tray: Docker results come in and tray
+    /// commands run.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.process_events();
+        self.tray_frame(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.tray_frame(&ctx);
+        self.tray_close(&ctx);
         self.recheck_updates(&ctx);
         self.recheck_usage(&ctx);
         self.recheck_stats(&ctx);
@@ -1649,6 +1708,7 @@ impl eframe::App for DbDockApp {
         self.add_database_ui(&ctx, &mut actions);
         self.remove_database_ui(&ctx, &mut actions);
         self.import_window_ui(&ctx, &mut actions);
+        self.setup_window_ui(&ctx, &mut actions);
         self.take_dropped_files(&ctx, &mut actions);
         self.reset_confirm_ui(&ctx, &mut actions);
         self.interbase_wizard_ui(&ctx, &mut actions);

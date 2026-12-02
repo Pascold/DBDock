@@ -8,7 +8,7 @@ mod mariadb;
 mod mongodb;
 mod mssql;
 mod mysql;
-mod postgres;
+pub mod postgres;
 mod redis;
 pub mod sqlite;
 
@@ -112,7 +112,43 @@ pub enum Field {
     LanAccess,
     Memory,
     Autostart,
+    /// Another image of the same engine (PostGIS, pgvector, …).
+    Image,
+    Timezone,
+    /// Collation the data is created with.
+    Collation,
+    /// Server parameters, `name=value` per line.
+    Parameters,
 }
+
+impl Field {
+    /// Fields shown under "Server" in the settings, below the others.
+    pub const SERVER: [Field; 3] = [Field::Timezone, Field::Collation, Field::Parameters];
+}
+
+/// Another image of an engine that works with the same settings: the
+/// official image with extensions (PostGIS, pgvector) or a compatible build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Variant {
+    /// Repository, e.g. `postgis/postgis`.
+    pub repository: &'static str,
+    /// Short description shown next to it.
+    pub label: &'static str,
+    /// Suggested tags, newest first.
+    pub tags: &'static [&'static str],
+}
+
+/// Time zones offered as suggestions.
+pub const TIMEZONE_SUGGESTIONS: [&str; 8] = [
+    "UTC",
+    "Europe/Warsaw",
+    "Europe/London",
+    "Europe/Berlin",
+    "America/New_York",
+    "America/Los_Angeles",
+    "Asia/Tokyo",
+    "Australia/Sydney",
+];
 
 /// Behaviour shared by all engines.
 pub trait Engine: Sync {
@@ -153,8 +189,73 @@ pub trait Engine: Sync {
         self.fields().contains(&field)
     }
 
+    /// Repository of the official image (`postgres`).
+    fn repository(&self) -> &'static str;
+
+    /// Other images of the engine the user can pick in the settings.
+    fn variants(&self) -> &'static [Variant] {
+        &[]
+    }
+
+    /// The variant `settings` use, if it is one of [`Self::variants`].
+    fn variant(&self, settings: &EngineSettings) -> Option<&'static Variant> {
+        let repository = settings.image.trim();
+        self.variants().iter().find(|v| v.repository == repository)
+    }
+
+    /// Tags suggested for the image `settings` use.
+    fn tag_suggestions(&self, settings: &EngineSettings) -> &'static [&'static str] {
+        match self.variant(settings) {
+            Some(variant) => variant.tags,
+            None => self.version_suggestions(),
+        }
+    }
+
+    /// Repository the settings use: another image where the engine allows
+    /// it, otherwise the official one.
+    fn image_repository(&self, settings: &EngineSettings) -> String {
+        if self.uses(Field::Image) {
+            settings.repository(self.repository()).to_owned()
+        } else {
+            self.repository().to_owned()
+        }
+    }
+
     /// Full image reference for the configured version.
-    fn image(&self, settings: &EngineSettings) -> String;
+    fn image(&self, settings: &EngineSettings) -> String {
+        format!(
+            "{}:{}",
+            self.image_repository(settings),
+            settings.version.trim()
+        )
+    }
+
+    /// Collations suggested in the settings.
+    fn collation_suggestions(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// An example line for the server parameters.
+    fn parameters_example(&self) -> &'static str {
+        ""
+    }
+
+    /// Extra arguments of the server command (time zone, collation, server
+    /// parameters). Compose escapes `$` in them.
+    fn server_args(&self, _settings: &EngineSettings) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Extra environment variables of the server: `TZ` for the time zone
+    /// and what the engine needs for the collation.
+    fn server_env(&self, settings: &EngineSettings) -> Vec<(&'static str, String)> {
+        let timezone = settings.timezone.trim();
+        if self.uses(Field::Timezone) && !timezone.is_empty() {
+            vec![("TZ", timezone.to_owned())]
+        } else {
+            Vec::new()
+        }
+    }
 
     /// Compose services (name, definition) of `db`, named as
     /// [`Database::services`] lists them.
@@ -304,6 +405,29 @@ fn mysql_family_connection(scheme: &str, s: &EngineSettings) -> ConnectionInfo {
         )
 }
 
+/// Server arguments of MySQL and MariaDB: the collation (with its character
+/// set, the part before the first `_`) and `--name=value` per parameter.
+fn mysql_family_args(s: &EngineSettings) -> Vec<String> {
+    let mut args = Vec::new();
+    let collation = s.collation.trim();
+    if !collation.is_empty() {
+        if let Some((charset, _)) = collation.split_once('_') {
+            args.push(format!("--character-set-server={charset}"));
+        }
+        args.push(format!("--collation-server={collation}"));
+    }
+    args.extend(dash_parameters(s));
+    args
+}
+
+/// `--name=value` for each server parameter (MySQL, MariaDB, MongoDB).
+fn dash_parameters(s: &EngineSettings) -> Vec<String> {
+    s.parameter_pairs()
+        .into_iter()
+        .map(|(name, value)| format!("--{name}={value}"))
+        .collect()
+}
+
 /// `scheme://user:password@localhost:port/database`
 fn url(scheme: &str, s: &EngineSettings) -> String {
     format!(
@@ -422,6 +546,35 @@ mod tests {
                 "y"
             ]
         );
+    }
+
+    #[test]
+    fn mysql_family_collation_and_parameters() {
+        let mut s = EngineId::MySql.engine().default_settings();
+        assert!(mysql_family_args(&s).is_empty());
+        s.collation = "utf8mb4_pl_0900_ai_ci".into();
+        s.parameters = "max_connections=300\nsql_mode=ANSI_QUOTES,STRICT_ALL_TABLES".into();
+        assert_eq!(
+            mysql_family_args(&s),
+            [
+                "--character-set-server=utf8mb4",
+                "--collation-server=utf8mb4_pl_0900_ai_ci",
+                "--max_connections=300",
+                "--sql_mode=ANSI_QUOTES,STRICT_ALL_TABLES"
+            ]
+        );
+        s.image = "percona/percona-server".into();
+        assert_eq!(
+            EngineId::MySql.engine().image(&s),
+            "percona/percona-server:8.4"
+        );
+        // Engines without the field keep their image.
+        let mut sqlite = EngineId::Sqlite.engine().default_settings();
+        sqlite.image = "busybox".into();
+        assert!(EngineId::Sqlite
+            .engine()
+            .image(&sqlite)
+            .starts_with("alpine:"));
     }
 
     #[test]

@@ -79,7 +79,7 @@ pub enum View {
 
 /// Settings of one engine. Engines ignore the fields they do not use
 /// (see [`crate::engines::Engine::fields`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EngineSettings {
     pub enabled: bool,
     /// Image tag.
@@ -104,7 +104,26 @@ pub struct EngineSettings {
     /// Start this database when DBDock opens (and Docker is running).
     #[serde(default)]
     pub autostart: bool,
+    /// Image repository used instead of the engine's own (`postgis/postgis`);
+    /// empty for the official image.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub image: String,
+    /// Time zone of the server (`Europe/Warsaw`); empty for the image's
+    /// default (UTC).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub timezone: String,
+    /// Collation the data is created with (`pl-PL`, `utf8mb4_polish_ci`,
+    /// `Polish_CI_AS`); empty for the image's default.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub collation: String,
+    /// Server parameters, one `name=value` per line.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub parameters: String,
 }
+
+/// Settings left out of `config.toml` while empty. They are not in the
+/// defaults table, so they are copied over when a file is read.
+const OPTIONAL_SETTINGS: [&str; 5] = ["group", "image", "timezone", "collation", "parameters"];
 
 impl EngineSettings {
     /// True when the settings differ in a way that only takes effect on a
@@ -115,6 +134,29 @@ impl EngineSettings {
             || self.password != other.password
             || self.admin_password != other.admin_password
             || self.seed != other.seed
+            || self.collation.trim() != other.collation.trim()
+    }
+
+    /// The image repository: the user's choice or `default`.
+    pub fn repository<'a>(&'a self, default: &'a str) -> &'a str {
+        match self.image.trim() {
+            "" => default,
+            custom => custom,
+        }
+    }
+
+    /// Server parameters as `(name, value)` pairs. Empty lines and lines
+    /// starting with `#` are skipped; see [`validate`] for the rules.
+    pub fn parameter_pairs(&self) -> Vec<(String, String)> {
+        self.parameters
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(|line| match line.split_once('=') {
+                Some((name, value)) => (name.trim().to_owned(), value.trim().to_owned()),
+                None => (line.to_owned(), String::new()),
+            })
+            .collect()
     }
 }
 
@@ -437,7 +479,7 @@ pub fn valid_id(id: &str) -> bool {
 /// Reads the `[[databases]]` entries. Missing fields get the engine's
 /// defaults; entries of unknown engines and with invalid or repeated ids are
 /// dropped.
-fn parse_databases(value: Option<toml::Value>) -> Vec<Database> {
+pub(crate) fn parse_databases(value: Option<toml::Value>) -> Vec<Database> {
     let Some(toml::Value::Array(entries)) = value else {
         return Vec::new();
     };
@@ -464,11 +506,23 @@ fn parse_databases(value: Option<toml::Value>) -> Vec<Database> {
         let Ok(mut table) = toml::Table::try_from(&defaults) else {
             continue;
         };
-        // Left out of the defaults when empty, so not a known key there.
-        let group = entry.get("group").cloned();
+        // Left out of the defaults when empty, so not known keys there.
+        let optional: Vec<(&str, String)> = OPTIONAL_SETTINGS
+            .iter()
+            .filter_map(|&key| match entry.get(key) {
+                Some(toml::Value::String(value)) => Some((key, value.clone())),
+                _ => None,
+            })
+            .collect();
         merge_known(&mut table, entry);
-        if let Some(toml::Value::String(group)) = group {
-            table.insert("group".into(), toml::Value::String(group.trim().to_owned()));
+        for (key, value) in optional {
+            // Parameters keep their lines; the others are single words.
+            let value = if key == "parameters" {
+                value
+            } else {
+                value.trim().to_owned()
+            };
+            table.insert(key.into(), toml::Value::String(value));
         }
         // Checked above; never taken from the entry as it is.
         table.insert("id".into(), toml::Value::String(id));
@@ -896,6 +950,45 @@ mod tests {
         // No group: nothing written.
         let plain = toml::to_string(&AppConfig::default()).unwrap();
         assert!(!plain.contains("group"));
+    }
+
+    #[test]
+    fn server_settings_are_kept() {
+        let text = r#"
+            config_version = 2
+            [[databases]]
+            id = "postgres"
+            engine = "postgres"
+            name = "Maps"
+            image = " postgis/postgis "
+            version = "17-3.7"
+            timezone = "Europe/Warsaw"
+            collation = "pl-PL"
+            parameters = "max_connections=200\nwork_mem=8MB\n"
+        "#;
+        let config = AppConfig::from_toml(text).unwrap();
+        let s = &config.database("postgres").unwrap().settings;
+        assert_eq!(s.image, "postgis/postgis");
+        assert_eq!(s.timezone, "Europe/Warsaw");
+        assert_eq!(s.collation, "pl-PL");
+        assert_eq!(
+            s.parameter_pairs(),
+            [
+                ("max_connections".to_owned(), "200".to_owned()),
+                ("work_mem".to_owned(), "8MB".to_owned())
+            ]
+        );
+        let saved = config.to_toml().unwrap();
+        assert_eq!(AppConfig::from_toml(&saved).unwrap(), config);
+        // Empty: not written at all.
+        let plain = AppConfig::default().to_toml().unwrap();
+        for key in ["image", "timezone", "collation", "parameters"] {
+            assert!(!plain.contains(&format!("{key} =")), "{key}");
+        }
+        // A new collation needs fresh data, like new credentials.
+        let mut other = s.clone();
+        other.collation = "de-DE".into();
+        assert!(s.credentials_differ(&other));
     }
 
     #[test]

@@ -7,6 +7,7 @@ pub mod dumps;
 pub mod images;
 pub mod interbase;
 pub mod settings;
+pub mod setup;
 pub mod snapshots;
 pub mod theme;
 pub mod toasts;
@@ -70,6 +71,16 @@ impl DbDockApp {
                         }
                         if cards::menu_item(ui, true, t("top.export_compose")) {
                             actions.push(Action::ExportCompose);
+                        }
+                        let export_label = match &self.group_filter {
+                            Some(group) => tf("top.export_setup_group", &[("group", group)]),
+                            None => t("top.export_setup").to_owned(),
+                        };
+                        if cards::menu_item(ui, !self.config.databases.is_empty(), export_label) {
+                            actions.push(Action::ExportSetup);
+                        }
+                        if cards::menu_item(ui, true, t("top.import_setup")) {
+                            actions.push(Action::ImportSetup);
                         }
                         ui.separator();
                         let mut stop = self.config.stop_on_exit;

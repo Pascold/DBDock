@@ -21,6 +21,10 @@ pub struct SnapshotsWindow {
     pub confirm: Option<(String, Confirm)>,
     /// "Delete old" waits for confirmation.
     pub confirm_prune: bool,
+    /// Description of the next snapshot, as typed.
+    pub note: String,
+    /// Snapshot whose description is being edited, and the text.
+    pub editing: Option<(String, String)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +40,8 @@ impl SnapshotsWindow {
             list: snapshots::list(paths, db),
             confirm: None,
             confirm_prune: false,
+            note: String::new(),
+            editing: None,
         }
     }
 }
@@ -56,16 +62,24 @@ impl DbDockApp {
         let mut open = true;
         let mut confirm = window.confirm.clone();
         let mut confirm_prune = window.confirm_prune;
+        let mut note = window.note.clone();
+        let mut editing = window.editing.clone();
 
         egui::Window::new(tf("snapshots.title", &[("engine", &db.name)]))
             .id(egui::Id::unique("snapshots-window"))
             .open(&mut open)
             .collapsible(false)
-            .default_width(620.0)
+            .default_width(720.0)
             .show(ctx, |ui| {
                 ui.add(egui::Label::new(t("snapshots.intro")).wrap());
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut note)
+                            .hint_text(t("snapshots.note_hint"))
+                            .char_limit(snapshots::NOTE_MAX)
+                            .desired_width(240.0),
+                    );
                     let can_save = status.is_created() && !busy;
                     let save = ui
                         .add_enabled(can_save, egui::Button::new(t("snapshots.save")))
@@ -73,7 +87,8 @@ impl DbDockApp {
                     if !status.is_created() {
                         save.on_disabled_hover_text(t("snapshots.not_created"));
                     } else if save.clicked() {
-                        actions.push(Action::SaveSnapshot(id.clone()));
+                        actions.push(Action::SaveSnapshot(id.clone(), note.clone()));
+                        note.clear();
                     }
                     if ui
                         .add_enabled(!file_busy, egui::Button::new(t("snapshots.import")))
@@ -115,6 +130,7 @@ impl DbDockApp {
                                         busy,
                                         file_busy,
                                         &mut confirm,
+                                        &mut editing,
                                         actions,
                                     );
                                     ui.end_row();
@@ -172,6 +188,8 @@ impl DbDockApp {
         if let Some(window) = &mut self.snapshots_window {
             window.confirm = confirm;
             window.confirm_prune = confirm_prune;
+            window.note = note;
+            window.editing = editing;
         }
         if !open {
             self.snapshots_window = None;
@@ -186,6 +204,7 @@ impl DbDockApp {
             }
             window.confirm = None;
             window.confirm_prune = false;
+            window.editing = None;
         }
     }
 }
@@ -199,10 +218,20 @@ fn row(
     busy: bool,
     file_busy: bool,
     confirm: &mut Option<(String, Confirm)>,
+    editing: &mut Option<(String, String)>,
     actions: &mut Vec<Action>,
 ) {
     ui.vertical(|ui| {
-        ui.label(RichText::new(snapshots::display_time(snapshot.created)).strong());
+        // A fixed width: a long description wraps instead of squeezing the
+        // other columns.
+        ui.set_width(250.0);
+        let time = snapshots::display_time(snapshot.created);
+        if snapshot.note.is_empty() {
+            ui.label(RichText::new(&time).strong());
+        } else {
+            ui.add(egui::Label::new(RichText::new(&snapshot.note).strong()).wrap());
+            ui.label(RichText::new(&time).small());
+        }
         let mut details = snapshot.name.clone();
         if snapshot.complete {
             details.push_str(&format!("  ·  {}", format_size(snapshot.size)));
@@ -210,6 +239,8 @@ fn row(
         ui.label(RichText::new(details).small().weak());
     });
     ui.vertical(|ui| {
+        ui.set_min_width(130.0);
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         if db.engine != EngineId::Sqlite {
             if snapshot.version_unknown() {
                 ui.colored_label(WARNING_COLOR, t("snapshots.version_unknown"))
@@ -231,6 +262,28 @@ fn row(
         }
     });
     ui.horizontal(|ui| {
+        if let Some((name, text)) = editing.as_mut().filter(|(name, _)| *name == snapshot.name) {
+            let response = ui.add(
+                egui::TextEdit::singleline(text)
+                    .hint_text(t("snapshots.note_hint"))
+                    .char_limit(snapshots::NOTE_MAX)
+                    .desired_width(220.0),
+            );
+            let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if ui.button(t("settings.save")).clicked() || enter {
+                actions.push(Action::SetSnapshotNote(
+                    db.id.clone(),
+                    name.clone(),
+                    text.clone(),
+                ));
+                *editing = None;
+            } else if ui.button(t("common.cancel")).clicked()
+                || ui.input(|i| i.key_pressed(egui::Key::Escape))
+            {
+                *editing = None;
+            }
+            return;
+        }
         let pending = confirm
             .as_ref()
             .filter(|(name, _)| *name == snapshot.name)
@@ -278,6 +331,13 @@ fn row(
                     .clicked()
                 {
                     actions.push(Action::ExportSnapshot(db.id.clone(), snapshot.name.clone()));
+                }
+                if ui
+                    .button(t("snapshots.describe"))
+                    .on_hover_text(t("snapshots.describe_hint"))
+                    .clicked()
+                {
+                    *editing = Some((snapshot.name.clone(), snapshot.note.clone()));
                 }
                 if ui
                     .add_enabled(!busy, egui::Button::new(t("snapshots.delete")))

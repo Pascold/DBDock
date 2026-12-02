@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Other images** in a database's Settings: PostgreSQL with PostGIS
+  (`postgis/postgis`), pgvector (`pgvector/pgvector`) or TimescaleDB
+  (`timescale/timescaledb`), Percona Server (`percona/percona-server`)
+  instead of MySQL, or any repository typed in (for every engine but SQLite
+  and InterBase). Picking one switches to a tag of the same major version;
+  the data folder of PostgreSQL follows the version in tags like `pg18`.
+  The Images window counts these images too.
+- **Server settings** in a collapsible section of Settings: time zone
+  (PostgreSQL, MySQL, MariaDB, SQL Server, Firebird), collation the data is
+  created with (ICU locales such as `pl-PL` for PostgreSQL 15+, MySQL and
+  MariaDB collations with their character set, `MSSQL_COLLATION` for SQL
+  Server) and server parameters, one `name=value` per line (PostgreSQL,
+  MySQL, MariaDB, MongoDB, Redis). A new collation asks for a data reset,
+  like new credentials.
+- **Snapshot descriptions**: type one before saving ("before migration 42")
+  or add it later with **Describe**. It is shown above the time and travels
+  with exported snapshots.
+- **Export setup / Import setup** in the ⋮ menu: the databases (or the group
+  shown) with their settings and scripts in one `.toml` file. Importing
+  lists them first and adds the ticked ones as new databases with free ids;
+  a port another database uses moves to the next free one, and the window
+  shows the port each one gets. Data stays out of the file.
+- **Tray icon on Linux** through the StatusNotifierItem D-Bus protocol, with
+  no GTK needed (KDE, Xfce, Cinnamon, GNOME with the AppIndicator
+  extension). Without a tray host the window closes as before; on Wayland it
+  is minimized instead of hidden. Started with the system, DBDock goes to
+  the tray once the icon shows.
+- **macOS app**: releases have `dbdock-vX.Y.Z-macos-universal.dmg` with a
+  universal `DBDock.app` (Apple Silicon and Intel, ad-hoc signed, with its
+  icon), next to the two `.tar.gz` files.
+
+### Changed
+
+- Both macOS builds run on one GitHub runner, so a release no longer waits
+  for a second macOS machine.
+- The settings window scrolls when it is taller than the DBDock window.
+
+### Fixed
+
+- Commands picked in the tray menu (start, stop, start all) while the
+  window was hidden ran only once the window was shown again; they now run
+  at once.
+
 ## [0.3.0] - 2026-11-30
 
 ### Added

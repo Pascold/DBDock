@@ -31,6 +31,7 @@ impl Engine for Sqlite {
             lan_access: false,
             memory_mb: 0,
             autostart: false,
+            ..EngineSettings::default()
         }
     }
 
@@ -42,8 +43,8 @@ impl Engine for Sqlite {
         &["3", "edge"]
     }
 
-    fn image(&self, s: &EngineSettings) -> String {
-        format!("alpine:{}", s.version)
+    fn repository(&self) -> &'static str {
+        "alpine"
     }
 
     fn services(&self, db: &Database, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {

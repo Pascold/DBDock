@@ -35,6 +35,14 @@ impl Yaml {
         }
     }
 
+    /// The value under `key` of a map.
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut Yaml> {
+        match self {
+            Yaml::Map(entries) => entries.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
     /// Sequence of strings.
     pub fn strings<I, S>(items: I) -> Self
     where

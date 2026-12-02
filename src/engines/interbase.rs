@@ -57,6 +57,7 @@ impl Engine for InterBase {
             lan_access: false,
             autostart: false,
             memory_mb: 0,
+            ..EngineSettings::default()
         }
     }
 
@@ -80,8 +81,8 @@ impl Engine for InterBase {
         Some("SYSDBA")
     }
 
-    fn image(&self, s: &EngineSettings) -> String {
-        format!("radstudio/interbase:{}", s.version)
+    fn repository(&self) -> &'static str {
+        "radstudio/interbase"
     }
 
     fn services(&self, db: &Database, _ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {

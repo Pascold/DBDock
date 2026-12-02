@@ -41,6 +41,14 @@ pub enum Problem {
     ReservedUser,
     /// Memory limit below what the server needs to start (the minimum, MiB).
     MemoryTooLow(u32),
+    /// Not a Docker image repository (`postgis/postgis`).
+    InvalidImage,
+    /// Time zone or collation with characters no engine accepts.
+    InvalidValue,
+    /// A server parameter line is not `name=value` (the name as typed).
+    InvalidParameter(String),
+    /// The setting needs a newer version of the engine (its name).
+    NeedsVersion(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,6 +144,39 @@ pub fn validate_engine(
                     push(field, Problem::MemoryTooLow(min));
                 }
             }
+            Field::Image => {
+                if !settings.image.trim().is_empty() && !is_valid_repository(settings.image.trim())
+                {
+                    push(field, Problem::InvalidImage);
+                }
+            }
+            Field::Timezone => {
+                if !is_valid_word(settings.timezone.trim(), "_+-/:") {
+                    push(field, Problem::InvalidValue);
+                }
+            }
+            Field::Collation => {
+                let collation = settings.collation.trim();
+                if !is_valid_word(collation, "_-@=.") {
+                    push(field, Problem::InvalidValue);
+                } else if !collation.is_empty() && id == EngineId::Postgres {
+                    // ICU as the default provider came with PostgreSQL 15.
+                    if crate::engines::postgres::major_version(&settings.version)
+                        .is_some_and(|major| major < 15)
+                    {
+                        push(field, Problem::NeedsVersion("PostgreSQL 15".into()));
+                    }
+                }
+            }
+            Field::Parameters => {
+                if let Some(line) = settings
+                    .parameter_pairs()
+                    .into_iter()
+                    .find(|(name, value)| !parameter_ok(name, value))
+                {
+                    push(field, Problem::InvalidParameter(line.0));
+                }
+            }
             Field::Seed | Field::LanAccess | Field::Autostart => {}
         }
     }
@@ -215,6 +256,50 @@ fn is_valid_file_name(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
+/// Empty, or ASCII letters and digits with the `extra` characters.
+fn is_valid_word(s: &str, extra: &str) -> bool {
+    s.len() <= 64
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
+}
+
+/// A server parameter: a name of letters, digits, `_`, `.` and `-` and a
+/// value without control characters or quotes.
+fn parameter_ok(name: &str, value: &str) -> bool {
+    let name_ok = name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
+    name_ok
+        && !value.is_empty()
+        && !value
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '"' | '\'' | '`' | '\\'))
+}
+
+/// Image repository: lower-case path components separated by `/`, with an
+/// optional registry host (`ghcr.io`, `localhost:5000`) and no tag.
+fn is_valid_repository(s: &str) -> bool {
+    let mut parts: Vec<&str> = s.split('/').collect();
+    if parts.len() > 1 && (parts[0].contains(['.', ':']) || parts[0] == "localhost") {
+        let host = parts.remove(0);
+        if !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':'))
+        {
+            return false;
+        }
+    }
+    s.len() <= 200
+        && parts.iter().all(|part| {
+            part.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+                && part.chars().all(|c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-')
+                })
+        })
+}
+
 /// Docker tag grammar: `[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}`.
 fn is_valid_tag(s: &str) -> bool {
     let mut chars = s.chars();
@@ -239,6 +324,59 @@ mod tests {
     fn check(config: &AppConfig, id: EngineId) -> Vec<Issue> {
         let db = config.first(id).unwrap();
         validate_engine(config, db, &db.settings, |_| true)
+    }
+
+    #[test]
+    fn server_settings_are_checked() {
+        let problems = |change: &dyn Fn(&mut EngineSettings)| {
+            let mut config = AppConfig::default();
+            change(config.engine_mut(EngineId::Postgres));
+            check(&config, EngineId::Postgres)
+                .into_iter()
+                .map(|i| i.problem)
+                .collect::<Vec<_>>()
+        };
+        let ok = |change: &dyn Fn(&mut EngineSettings)| problems(change).is_empty();
+        assert!(ok(&|s| s.image = "postgis/postgis".into()));
+        assert!(ok(&|s| s.image = "ghcr.io/me/pg-custom".into()));
+        assert!(ok(&|s| s.image = "localhost:5000/pg".into()));
+        assert_eq!(
+            problems(&|s| s.image = "postgis/postgis:17".into()),
+            [Problem::InvalidImage]
+        );
+        assert_eq!(
+            problems(&|s| s.image = "Postgres".into()),
+            [Problem::InvalidImage]
+        );
+        assert!(ok(&|s| s.timezone = "America/Argentina/Buenos_Aires".into()));
+        assert!(ok(&|s| s.timezone = "Etc/GMT+2".into()));
+        assert_eq!(
+            problems(&|s| s.timezone = "Europe/Warsaw; rm".into()),
+            [Problem::InvalidValue]
+        );
+        assert!(ok(&|s| s.collation = "pl-PL".into()));
+        assert_eq!(
+            problems(&|s| {
+                s.collation = "pl-PL".into();
+                s.version = "14".into();
+            }),
+            [Problem::NeedsVersion("PostgreSQL 15".into())]
+        );
+        assert!(ok(
+            &|s| s.parameters = "max_connections=200\n\n# x\nwork_mem = 8MB".into()
+        ));
+        assert_eq!(
+            problems(&|s| s.parameters = "max_connections".into()),
+            [Problem::InvalidParameter("max_connections".into())]
+        );
+        assert_eq!(
+            problems(&|s| s.parameters = "a=\"b\"".into()),
+            [Problem::InvalidParameter("a".into())]
+        );
+        // SQLite has none of these fields: nothing is checked.
+        let mut config = AppConfig::default();
+        config.engine_mut(EngineId::Sqlite).image = "NOT VALID".into();
+        assert!(check(&config, EngineId::Sqlite).is_empty());
     }
 
     #[test]

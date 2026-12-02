@@ -61,8 +61,8 @@ pub fn generate(config: &AppConfig, ctx: &ComposeContext<'_>) -> String {
     let mut volumes = Yaml::map();
     for db in enabled(config) {
         for (name, mut service) in db.engine.engine().services(db, ctx) {
-            if name == db.service() && db.settings.memory_mb > 0 {
-                service.insert("mem_limit", format!("{}m", db.settings.memory_mb));
+            if name == db.service() {
+                server_settings(db, &mut service);
             }
             services.insert(name, service);
         }
@@ -76,6 +76,31 @@ pub fn generate(config: &AppConfig, ctx: &ComposeContext<'_>) -> String {
         doc.insert("volumes", volumes);
     }
     format!("{HEADER}{}", doc.to_yaml_string())
+}
+
+/// Adds what every engine shares to the server service of `db`: the memory
+/// limit, the time zone and collation variables and the server arguments.
+fn server_settings(db: &Database, service: &mut Yaml) {
+    let engine = db.engine.engine();
+    let s = &db.settings;
+    if s.memory_mb > 0 {
+        service.insert("mem_limit", format!("{}m", s.memory_mb));
+    }
+    let env = engine.server_env(s);
+    if !env.is_empty() {
+        if service.get_mut("environment").is_none() {
+            service.insert("environment", Yaml::map());
+        }
+        if let Some(environment) = service.get_mut("environment") {
+            for (key, value) in env {
+                environment.insert(key, escape(&value));
+            }
+        }
+    }
+    let args = engine.server_args(s);
+    if !args.is_empty() && service.get_mut("command").is_none() {
+        service.insert("command", Yaml::strings(args.iter().map(|a| escape(a))));
+    }
 }
 
 /// Writes the compose file together with seed scripts and helper files and
@@ -268,7 +293,17 @@ mod tests {
         pg.port = 15432;
         pg.password = "pa$$word".into();
         pg.seed = false;
+        pg.image = "postgis/postgis".into();
+        pg.version = "18-3.7".into();
+        pg.timezone = "Europe/Warsaw".into();
+        pg.collation = "pl-PL".into();
+        pg.parameters = "max_connections=200\nsearch_path=$user,public".into();
+        let my = settings(&mut config, EngineId::MySql);
+        my.collation = "utf8mb4_pl_0900_ai_ci".into();
+        let redis = settings(&mut config, EngineId::Redis);
+        redis.parameters = "maxmemory=256mb".into();
         let ms = settings(&mut config, EngineId::MsSql);
+        ms.collation = "Polish_CI_AS".into();
         ms.version = "2025-latest".into();
         ms.admin_password = "Str0ng#Pass".into();
         ms.memory_mb = 2048;
@@ -276,6 +311,34 @@ mod tests {
         settings(&mut config, EngineId::MariaDb).enabled = false;
         settings(&mut config, EngineId::InterBase).enabled = true;
         insta::assert_snapshot!(render(&config, Some((1000, 1000))));
+    }
+
+    /// Writes the files of one database with server settings into
+    /// `DBDOCK_COMPOSE_DIR`, to start them by hand.
+    #[test]
+    #[ignore = "writes files for a manual check with Docker"]
+    fn write_files_for_manual_check() {
+        let Ok(dir) = std::env::var("DBDOCK_COMPOSE_DIR") else {
+            return;
+        };
+        let engine = std::env::var("DBDOCK_ENGINE").unwrap_or_else(|_| "mssql".into());
+        let engine = EngineId::from_key(&engine).expect("engine key");
+        let paths = AppPaths::new(&dir);
+        let mut config = AppConfig::default();
+        for id in EngineId::ALL {
+            settings(&mut config, id).enabled = id == engine;
+        }
+        let s = settings(&mut config, engine);
+        s.port += 20000;
+        s.timezone = "Europe/Warsaw".into();
+        s.collation = std::env::var("DBDOCK_COLLATION").unwrap_or_default();
+        s.parameters = std::env::var("DBDOCK_PARAMETERS").unwrap_or_default();
+        s.image = std::env::var("DBDOCK_IMAGE").unwrap_or_default();
+        if let Ok(version) = std::env::var("DBDOCK_VERSION") {
+            s.version = version;
+        }
+        let ctx = ComposeContext::for_host(&paths);
+        write_files(&config, &ctx).unwrap();
     }
 
     #[test]

@@ -30,12 +30,6 @@ jobs:
             # The oldest supported runner keeps the glibc requirement low.
             os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-          - name: macos-x86_64
-            os: macos-latest
-            target: x86_64-apple-darwin
-          - name: macos-aarch64
-            os: macos-latest
-            target: aarch64-apple-darwin
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -78,8 +72,8 @@ jobs:
           cp "target/${{ matrix.target }}/release/dbdock.exe" "dist/$asset"
           (cd dist && sha256sum "$asset" > "$asset.sha256")
 
-      - name: Package (Linux, macOS)
-        if: runner.os != 'Windows'
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           name="dbdock-$TAG-${{ matrix.name }}"
@@ -95,9 +89,114 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # Both macOS builds on one machine: GitHub sometimes keeps a second macOS
+  # job waiting for a runner until it is cancelled. The two binaries are also
+  # joined into one universal DBDock.app, packed into a .dmg.
+  build-macos:
+    name: Build macOS (x86_64, aarch64, .app, .dmg)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Check that the tag matches Cargo.toml
+        run: |
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d '"' -f2)
+          if [ "v$version" != "$TAG" ]; then
+            echo "Tag $TAG does not match Cargo.toml version $version" >&2
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-universal
+
+      - name: Build
+        run: |
+          cargo build --release --locked --target x86_64-apple-darwin
+          cargo build --release --locked --target aarch64-apple-darwin
+
+      - name: Package the binaries
+        run: |
+          mkdir dist
+          for arch in x86_64 aarch64; do
+            name="dbdock-$TAG-macos-$arch"
+            mkdir -p "dist/$name"
+            cp "target/$arch-apple-darwin/release/dbdock" "dist/$name/"
+            cp README.md LICENSE-MIT LICENSE-APACHE CHANGELOG.md "dist/$name/"
+            (cd dist && tar czf "$name.tar.gz" "$name" && rm -r "$name")
+            (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+          done
+
+      - name: Build DBDock.app and the .dmg
+        run: |
+          version="${TAG#v}"
+          app="build/DBDock.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          lipo -create -output "$app/Contents/MacOS/dbdock" \
+            target/x86_64-apple-darwin/release/dbdock \
+            target/aarch64-apple-darwin/release/dbdock
+          lipo -info "$app/Contents/MacOS/dbdock"
+
+          iconset="build/dbdock.iconset"
+          mkdir -p "$iconset"
+          for size in 16 32 128 256 512; do
+            sips -z $size $size assets/icon/dbdock-512.png --out "$iconset/icon_${size}x${size}.png" > /dev/null
+            double=$((size * 2))
+            if [ $double -le 512 ]; then
+              sips -z $double $double assets/icon/dbdock-512.png --out "$iconset/icon_${size}x${size}@2x.png" > /dev/null
+            fi
+          done
+          iconutil -c icns "$iconset" -o "$app/Contents/Resources/dbdock.icns"
+
+          cat > "$app/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>DBDock</string>
+            <key>CFBundleDisplayName</key><string>DBDock</string>
+            <key>CFBundleIdentifier</key><string>io.github.pascold.dbdock</string>
+            <key>CFBundleVersion</key><string>$version</string>
+            <key>CFBundleShortVersionString</key><string>$version</string>
+            <key>CFBundleExecutable</key><string>dbdock</string>
+            <key>CFBundleIconFile</key><string>dbdock</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+            <key>LSMinimumSystemVersion</key><string>10.15</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          EOF
+          plutil -lint "$app/Contents/Info.plist"
+
+          # Not signed with a Developer ID: an ad-hoc signature keeps the
+          # bundle consistent (Apple Silicon refuses unsigned code).
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+
+          staging="build/dmg"
+          mkdir -p "$staging"
+          cp -R "$app" "$staging/"
+          ln -s /Applications "$staging/Applications"
+          dmg="dbdock-$TAG-macos-universal.dmg"
+          hdiutil create -volname "DBDock" -srcfolder "$staging" -ov -format UDZO "dist/$dmg"
+          (cd dist && shasum -a 256 "$dmg" > "$dmg.sha256")
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: dist/*
+          if-no-files-found: error
+
   release:
     name: Publish GitHub release
-    needs: build
+    needs: [build, build-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write

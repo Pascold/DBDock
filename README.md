@@ -53,10 +53,12 @@ you, so you don't need to know Docker. You only need to have it installed.
 - **Move data to a new version**: after changing the version in
   **Settings**, **Apply and move data** dumps the data with the old version
   and loads it into the new one, for example PostgreSQL 13 to 17.
-- **Tray icon** (Windows and macOS): closing the window hides DBDock in the
-  tray, whose menu starts and stops databases. DBDock can also start with
-  the system. (On macOS this has not been tried on a real Mac yet; please
-  report what you see.)
+- **Tray icon** (Windows, macOS and Linux): closing the window hides DBDock
+  in the tray, whose menu starts and stops databases. DBDock can also start
+  with the system. On Linux the icon needs a desktop that shows tray icons
+  (KDE, Xfce, Cinnamon, GNOME with the AppIndicator extension); elsewhere the
+  window closes as before. (On macOS and Linux this has not been tried on a
+  real desktop yet; please report what you see.)
 - **Live CPU and memory** of each running database on its card.
 - **Groups**: put databases into groups such as "Shop" or "Client X" (also
   right when adding them), show one group and start or stop it at once.
@@ -78,13 +80,23 @@ you, so you don't need to know Docker. You only need to have it installed.
   or on the existing database with **Scripts → Run now** (all databases
   except InterBase and Redis).
 - **Snapshots**: save the data of a database and restore it later, for
-  example before every test run. A snapshot fits the version it was saved
-  with. Export a snapshot as one `.zip` file and import it on another
+  example before every test run, with a description such as "before
+  migration 42". A snapshot fits the version it was saved with. Export a snapshot as one `.zip` file and import it on another
   computer. **Reset data** saves a snapshot first (can be switched off), and
   each card shows the disk space of the data and its snapshots.
 - **Settings per database**: image version, port, database name, user and
   passwords, with live validation (port conflicts, busy ports, SQL Server
   password policy).
+- **Other images**: PostgreSQL with PostGIS, pgvector or TimescaleDB,
+  Percona Server instead of MySQL, or any image of your own that takes the
+  same settings as the official one.
+- **Server settings**: time zone, collation (PostgreSQL ICU locales such as
+  `pl-PL`, MySQL and MariaDB collations, SQL Server collations) and server
+  parameters such as `max_connections=200`, one per line.
+- **Share a setup**: **Export setup** in the ⋮ menu saves the databases (or
+  the group shown) with their settings and scripts into one `.toml` file;
+  **Import setup** adds them on another computer as new databases, moving
+  ports that are taken.
 - **Logs** of each database, the full output of every Docker command and
   clear error messages. When a database does not start, its card shows why
   (the failing check or the error from its log) and offers a reset when the
@@ -138,8 +150,8 @@ Download the file for your system from the
 |---|---|
 | Windows x86_64 | `dbdock-vX.Y.Z-windows-x86_64.exe` |
 | Linux x86_64 | `dbdock-vX.Y.Z-linux-x86_64.tar.gz` |
-| macOS Apple Silicon (experimental) | `dbdock-vX.Y.Z-macos-aarch64.tar.gz` |
-| macOS Intel (experimental) | `dbdock-vX.Y.Z-macos-x86_64.tar.gz` |
+| macOS, Apple Silicon and Intel (experimental) | `dbdock-vX.Y.Z-macos-universal.dmg` |
+| macOS, binary only | `dbdock-vX.Y.Z-macos-aarch64.tar.gz`, `dbdock-vX.Y.Z-macos-x86_64.tar.gz` |
 
 There is no installer: put the executable anywhere and run it. Checksums are
 in `SHA256SUMS.txt`. Every release file also has a signed build provenance
@@ -152,8 +164,11 @@ gh attestation verify dbdock-vX.Y.Z-windows-x86_64.exe --repo Pascold/DBDock
 
 - **Windows**: the binary is not code-signed yet, so SmartScreen may warn on
   the first start (*More info → Run anyway*).
-- **macOS**: the binary is not notarized. After unpacking, remove the
-  quarantine flag once: `xattr -d com.apple.quarantine ./dbdock`.
+- **macOS**: open the `.dmg` and drag DBDock into Applications. The app is
+  not notarized yet, so remove the quarantine flag once:
+  `xattr -dr com.apple.quarantine /Applications/DBDock.app` (or allow it in
+  System Settings → Privacy & Security after the first try). For the
+  binary from a `.tar.gz`: `xattr -d com.apple.quarantine ./dbdock`.
 - **Linux**: `tar xzf dbdock-*.tar.gz && ./dbdock-*/dbdock`.
 
 > **macOS support is experimental.** The macOS builds compile and pass all
@@ -333,7 +348,7 @@ which validates generated files with `docker compose config`.
 ## Roadmap
 
 - More engines: Oracle Database Free, IBM Db2, ClickHouse.
-- Signed and notarized releases, a macOS app bundle.
+- Signed and notarized releases.
 
 Ideas and pull requests are welcome.
 

@@ -51,6 +51,7 @@ impl Engine for Firebird {
             lan_access: false,
             autostart: false,
             memory_mb: 0,
+            ..EngineSettings::default()
         }
     }
 
@@ -66,6 +67,7 @@ impl Engine for Firebird {
             Field::LanAccess,
             Field::Memory,
             Field::Autostart,
+            Field::Timezone,
         ]
     }
 
@@ -77,8 +79,8 @@ impl Engine for Firebird {
         Some("SYSDBA")
     }
 
-    fn image(&self, s: &EngineSettings) -> String {
-        format!("firebirdsql/firebird:{}", s.version)
+    fn repository(&self) -> &'static str {
+        "firebirdsql/firebird"
     }
 
     fn services(&self, db: &Database, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {

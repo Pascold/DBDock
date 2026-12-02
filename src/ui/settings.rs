@@ -105,8 +105,9 @@ impl SettingsDraft {
         // Existing data may not open in another version (always so for a
         // different PostgreSQL major or a downgrade). SQLite keeps a plain
         // file that any version reads.
-        let version_changed =
-            id != EngineId::Sqlite && self.settings.version != self.original.version;
+        let version_changed = id != EngineId::Sqlite
+            && (self.settings.version != self.original.version
+                || self.settings.image.trim() != self.original.image.trim());
 
         let mut outcome = SettingsOutcome::Open;
         let mut open = true;
@@ -118,66 +119,98 @@ impl SettingsDraft {
             .default_width(460.0)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                egui::Grid::new("settings-grid")
-                    .num_columns(2)
-                    .spacing([12.0, 8.0])
+                let max_height = (ctx.content_rect().height() - 170.0).max(200.0);
+                egui::ScrollArea::vertical()
+                    .max_height(max_height)
+                    .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        ui.label(t("settings.field.name"));
-                        ui.vertical(|ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.name)
-                                    .hint_text(id.display_name())
-                                    .desired_width(220.0),
-                            );
-                            ui.label(
-                                RichText::new(tf(
-                                    "settings.engine_id",
-                                    &[("engine", &id.display_name()), ("id", &self.db)],
-                                ))
-                                .weak()
-                                .small(),
-                            );
-                        });
-                        ui.end_row();
-                        ui.label(t("settings.field.group"));
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.group)
-                                    .hint_text(t("settings.group_hint"))
-                                    .desired_width(160.0),
-                            );
-                            let groups = config.groups();
-                            if !groups.is_empty() {
-                                egui::ComboBox::from_id_salt("settings-group")
-                                    .selected_text(t("settings.suggestions"))
-                                    .show_ui(ui, |ui| {
-                                        for group in groups {
-                                            ui.selectable_value(
-                                                &mut self.group,
-                                                group.clone(),
-                                                group,
-                                            );
-                                        }
-                                    });
-                            }
-                        });
-                        ui.end_row();
-                        for &field in engine.fields() {
-                            self.field_row(ui, field, &issues);
+                        egui::Grid::new("settings-grid")
+                            .num_columns(2)
+                            .spacing([12.0, 8.0])
+                            .show(ui, |ui| {
+                                ui.label(t("settings.field.name"));
+                                ui.vertical(|ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.name)
+                                            .hint_text(id.display_name())
+                                            .desired_width(220.0),
+                                    );
+                                    ui.label(
+                                        RichText::new(tf(
+                                            "settings.engine_id",
+                                            &[("engine", &id.display_name()), ("id", &self.db)],
+                                        ))
+                                        .weak()
+                                        .small(),
+                                    );
+                                });
+                                ui.end_row();
+                                ui.label(t("settings.field.group"));
+                                ui.horizontal(|ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.group)
+                                            .hint_text(t("settings.group_hint"))
+                                            .desired_width(160.0),
+                                    );
+                                    let groups = config.groups();
+                                    if !groups.is_empty() {
+                                        egui::ComboBox::from_id_salt("settings-group")
+                                            .selected_text(t("settings.suggestions"))
+                                            .show_ui(ui, |ui| {
+                                                for group in groups {
+                                                    ui.selectable_value(
+                                                        &mut self.group,
+                                                        group.clone(),
+                                                        group,
+                                                    );
+                                                }
+                                            });
+                                    }
+                                });
+                                ui.end_row();
+                                for &field in engine.fields() {
+                                    if !Field::SERVER.contains(&field) {
+                                        self.field_row(ui, field, &issues);
+                                    }
+                                }
+                            });
+                        let server: Vec<Field> = Field::SERVER
+                            .into_iter()
+                            .filter(|&f| engine.uses(f))
+                            .collect();
+                        if !server.is_empty() {
+                            ui.add_space(4.0);
+                            let s = &self.original;
+                            let used = !(s.timezone.is_empty()
+                                && s.collation.is_empty()
+                                && s.parameters.is_empty());
+                            egui::CollapsingHeader::new(t("settings.server"))
+                                .id_salt(("settings-server", self.db.as_str()))
+                                .default_open(used)
+                                .show(ui, |ui| {
+                                    egui::Grid::new("settings-server-grid")
+                                        .num_columns(2)
+                                        .spacing([12.0, 8.0])
+                                        .show(ui, |ui| {
+                                            for field in server {
+                                                self.field_row(ui, field, &issues);
+                                            }
+                                        });
+                                });
                         }
-                    });
 
-                ui.add_space(8.0);
-                ui.label(RichText::new(t("settings.recreate_note")).weak());
-                if credentials_changed && status.is_created() {
-                    ui.add_space(4.0);
-                    ui.colored_label(WARNING_COLOR, t("settings.reset_warning"));
-                }
-                if version_changed && status.is_created() {
-                    ui.add_space(4.0);
-                    ui.colored_label(WARNING_COLOR, t("settings.version_warning"));
-                }
-                ui.label(RichText::new(t("settings.plain_text")).weak().small());
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(t("settings.recreate_note")).weak());
+                        if credentials_changed && status.is_created() {
+                            ui.add_space(4.0);
+                            ui.colored_label(WARNING_COLOR, t("settings.reset_warning"));
+                        }
+                        if version_changed && status.is_created() {
+                            ui.add_space(4.0);
+                            ui.colored_label(WARNING_COLOR, t("settings.version_warning"));
+                        }
+                        ui.label(RichText::new(t("settings.plain_text")).weak().small());
+                    });
 
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
@@ -259,8 +292,9 @@ impl SettingsDraft {
                         egui::ComboBox::from_id_salt("version-suggestions")
                             .selected_text(t("settings.suggestions"))
                             .show_ui(ui, |ui| {
-                                for &tag in id.engine().version_suggestions() {
-                                    if id.engine().is_eol(tag) {
+                                let official = id.engine().variant(&self.settings).is_none();
+                                for &tag in id.engine().tag_suggestions(&self.settings) {
+                                    if official && id.engine().is_eol(tag) {
                                         let label = format!("{tag}   {}", t("settings.eol"));
                                         ui.selectable_value(
                                             &mut self.settings.version,
@@ -277,7 +311,9 @@ impl SettingsDraft {
                                     }
                                 }
                             });
-                        if id.engine().is_eol(&self.settings.version) {
+                        if id.engine().variant(&self.settings).is_none()
+                            && id.engine().is_eol(&self.settings.version)
+                        {
                             ui.label(RichText::new(t("settings.eol")).color(WARNING_COLOR))
                                 .on_hover_text(t("settings.eol_hint"));
                         }
@@ -342,6 +378,54 @@ impl SettingsDraft {
                     });
                     ui.label(RichText::new(t("settings.memory_hint")).weak().small());
                 }
+                Field::Image => self.image_row(ui),
+                Field::Timezone => {
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.settings.timezone)
+                                .hint_text("UTC")
+                                .desired_width(160.0),
+                        );
+                        suggestions(
+                            ui,
+                            "timezone-suggestions",
+                            &mut self.settings.timezone,
+                            &crate::engines::TIMEZONE_SUGGESTIONS,
+                        );
+                    });
+                    ui.label(RichText::new(t("settings.timezone_hint")).weak().small());
+                }
+                Field::Collation => {
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.settings.collation)
+                                .hint_text(t("settings.image_default"))
+                                .desired_width(220.0),
+                        );
+                        suggestions(
+                            ui,
+                            "collation-suggestions",
+                            &mut self.settings.collation,
+                            id.engine().collation_suggestions(),
+                        );
+                    });
+                    let hint = if id == EngineId::Postgres {
+                        "settings.collation_hint_postgres"
+                    } else {
+                        "settings.collation_hint"
+                    };
+                    ui.add(egui::Label::new(RichText::new(t(hint)).weak().small()).wrap());
+                }
+                Field::Parameters => {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.settings.parameters)
+                            .hint_text(id.engine().parameters_example())
+                            .desired_rows(3)
+                            .desired_width(280.0)
+                            .font(egui::TextStyle::Monospace),
+                    );
+                    ui.label(RichText::new(t("settings.parameters_hint")).weak().small());
+                }
                 Field::Autostart => {
                     ui.checkbox(&mut self.settings.autostart, t("settings.autostart_label"))
                         .on_hover_text(t("settings.autostart_hint"));
@@ -368,6 +452,92 @@ impl SettingsDraft {
         });
         ui.end_row();
     }
+}
+
+impl SettingsDraft {
+    /// The image: the official one, a variant (PostGIS, pgvector, …) or any
+    /// repository the user types.
+    fn image_row(&mut self, ui: &mut egui::Ui) {
+        let engine = self.engine.engine();
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.settings.image)
+                    .hint_text(engine.repository())
+                    .desired_width(200.0),
+            );
+            let mut picked = None;
+            egui::ComboBox::from_id_salt("image-suggestions")
+                .selected_text(t("settings.suggestions"))
+                .show_ui(ui, |ui| {
+                    let current = self.settings.image.trim().to_owned();
+                    let official = format!(
+                        "{}  ({})",
+                        t("settings.image_official"),
+                        engine.repository()
+                    );
+                    if ui.selectable_label(current.is_empty(), official).clicked() {
+                        picked = Some(String::new());
+                    }
+                    for variant in engine.variants() {
+                        let label = format!("{}  ({})", variant.label, variant.repository);
+                        if ui
+                            .selectable_label(current == variant.repository, label)
+                            .clicked()
+                        {
+                            picked = Some(variant.repository.to_owned());
+                        }
+                    }
+                });
+            if let Some(image) = picked {
+                self.switch_image(image);
+            }
+        });
+        let note = match engine.variant(&self.settings) {
+            Some(variant) => variant.label.to_owned(),
+            None if self.settings.image.trim().is_empty() => {
+                t("settings.image_official").to_owned()
+            }
+            None => t("settings.image_custom").to_owned(),
+        };
+        ui.label(RichText::new(note).weak().small());
+    }
+
+    /// Switches to another image and to a tag of it, keeping the major
+    /// version where the new image has one.
+    fn switch_image(&mut self, image: String) {
+        let engine = self.engine.engine();
+        let previous = self.settings.version.trim().to_owned();
+        self.settings.image = image;
+        let tags = engine.tag_suggestions(&self.settings);
+        if tags.contains(&previous.as_str()) {
+            return;
+        }
+        let same_major = if self.engine == EngineId::Postgres {
+            let major = crate::engines::postgres::major_version(&previous);
+            tags.iter().find(|tag| {
+                major.is_some() && crate::engines::postgres::major_version(tag) == major
+            })
+        } else {
+            None
+        };
+        if let Some(tag) = same_major.or(tags.first()) {
+            self.settings.version = (*tag).to_owned();
+        }
+    }
+}
+
+/// A "Suggestions" menu that fills `value`.
+fn suggestions(ui: &mut egui::Ui, salt: &str, value: &mut String, items: &[&str]) {
+    if items.is_empty() {
+        return;
+    }
+    egui::ComboBox::from_id_salt(salt)
+        .selected_text(t("settings.suggestions"))
+        .show_ui(ui, |ui| {
+            for &item in items {
+                ui.selectable_value(value, item.to_owned(), item);
+            }
+        });
 }
 
 fn password_input(ui: &mut egui::Ui, value: &mut String, show: &mut bool) {
@@ -404,6 +574,10 @@ fn field_label(id: EngineId, field: Field) -> String {
         Field::LanAccess => t("settings.field.lan").into(),
         Field::Autostart => t("settings.field.autostart").into(),
         Field::Memory => t("settings.field.memory").into(),
+        Field::Image => t("settings.field.image").into(),
+        Field::Timezone => t("settings.field.timezone").into(),
+        Field::Collation => t("settings.field.collation").into(),
+        Field::Parameters => t("settings.field.parameters").into(),
     }
 }
 
@@ -421,6 +595,10 @@ pub fn issue_text(issue: &Issue) -> String {
         Problem::InvalidTag => t("issue.invalid_tag").into(),
         Problem::ReservedUser => t("issue.reserved_user").into(),
         Problem::MemoryTooLow(min) => tf("issue.memory_too_low", &[("min", min)]),
+        Problem::InvalidImage => t("issue.invalid_image").into(),
+        Problem::InvalidValue => t("issue.invalid_value").into(),
+        Problem::InvalidParameter(name) => tf("issue.invalid_parameter", &[("name", name)]),
+        Problem::NeedsVersion(version) => tf("issue.needs_version", &[("version", version)]),
     }
 }
 

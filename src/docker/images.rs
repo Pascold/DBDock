@@ -52,14 +52,33 @@ struct Row {
     containers: String,
 }
 
-/// Repository of the image of `id`, e.g. `mcr.microsoft.com/mssql/server`.
+/// Repository of the official image of `id`, e.g.
+/// `mcr.microsoft.com/mssql/server`.
 fn repository(id: EngineId) -> String {
-    let engine = id.engine();
-    let image = engine.image(&engine.default_settings());
-    match image.rsplit_once(':') {
-        Some((repo, tag)) if !tag.contains('/') => repo.to_owned(),
-        _ => image,
+    id.engine().repository().to_owned()
+}
+
+/// Every repository counted as an image of a DBDock engine: the official
+/// ones, their variants and the images the databases are set to.
+fn repositories(config: &AppConfig) -> Vec<(EngineId, String)> {
+    let mut repositories: Vec<(EngineId, String)> = Vec::new();
+    let mut add = |id: EngineId, repository: String| {
+        if !repositories.iter().any(|(_, r)| *r == repository) {
+            repositories.push((id, repository));
+        }
+    };
+    for id in engines() {
+        add(id, repository(id));
+        for variant in id.engine().variants() {
+            add(id, variant.repository.to_owned());
+        }
     }
+    for db in &config.databases {
+        if db.engine != EngineId::Sqlite {
+            add(db.engine, db.engine.engine().image_repository(&db.settings));
+        }
+    }
+    repositories
 }
 
 /// Engines whose images are listed.
@@ -82,7 +101,7 @@ pub fn list(config: &AppConfig) -> Result<Vec<ImageInfo>, String> {
 }
 
 fn parse(output: &str, config: &AppConfig) -> Vec<ImageInfo> {
-    let repositories: Vec<(EngineId, String)> = engines().map(|id| (id, repository(id))).collect();
+    let repositories = repositories(config);
     let mut images: Vec<ImageInfo> = output
         .lines()
         .filter_map(|line| serde_json::from_str::<Row>(line.trim()).ok())
@@ -97,7 +116,10 @@ fn parse(output: &str, config: &AppConfig) -> Vec<ImageInfo> {
                 reference: format!("{}:{}", row.repository, row.tag),
                 used_by: config
                     .of_engine(engine)
-                    .filter(|db| db.settings.version.trim() == row.tag)
+                    .filter(|db| {
+                        db.settings.version.trim() == row.tag
+                            && db.engine.engine().image_repository(&db.settings) == row.repository
+                    })
                     .map(|db| db.name.clone())
                     .collect(),
                 size: parse_size(&row.size).unwrap_or_default(),
@@ -149,6 +171,7 @@ mod tests {
 {"Containers":"0","Repository":"postgres","Size":"676MB","Tag":"18"}
 {"Containers":"N/A","Repository":"mcr.microsoft.com/mssql/server","Size":"1.6GB","Tag":"2019-latest"}
 {"Containers":"0","Repository":"alpine","Size":"8MB","Tag":"3"}
+{"Containers":"0","Repository":"pgvector/pgvector","Size":"700MB","Tag":"pg17"}
 {"Containers":"0","Repository":"nginx","Size":"190MB","Tag":"latest"}
 {"Containers":"0","Repository":"postgres","Size":"600MB","Tag":"<none>"}"#;
         let mut config = AppConfig::default();
@@ -159,6 +182,7 @@ mod tests {
             refs,
             [
                 "mcr.microsoft.com/mssql/server:2019-latest",
+                "pgvector/pgvector:pg17",
                 "postgres:18",
                 "postgres:17",
                 "postgres:15"
@@ -172,9 +196,21 @@ mod tests {
         // 18 is configured, 17 runs in a container; unknown counts may go.
         assert_eq!(
             unused,
-            ["mcr.microsoft.com/mssql/server:2019-latest", "postgres:15"]
+            [
+                "mcr.microsoft.com/mssql/server:2019-latest",
+                "pgvector/pgvector:pg17",
+                "postgres:15"
+            ]
         );
         assert_eq!(images[0].containers, None);
-        assert_eq!(images[3].size, 659_000_000);
+        assert_eq!(images[4].size, 659_000_000);
+        // Set to the variant: it is in use, postgres:18 no longer.
+        config.databases[0].settings.image = "pgvector/pgvector".into();
+        config.databases[0].settings.version = "pg17".into();
+        let images = parse(output, &config);
+        let pgvector = images.iter().find(|i| i.tag == "pg17").unwrap();
+        assert_eq!(pgvector.used_by, ["PostgreSQL"]);
+        assert_eq!(pgvector.engine, EngineId::Postgres);
+        assert!(images.iter().find(|i| i.tag == "18").unwrap().unused());
     }
 }

@@ -10,11 +10,13 @@ expression: "render(&config, Some((1000, 1000)))"
 name: "dbdock"
 services:
   postgres:
-    image: "postgres:18"
+    image: "postgis/postgis:18-3.7"
     environment:
       POSTGRES_DB: "testdb"
       POSTGRES_USER: "tester"
       POSTGRES_PASSWORD: "pa$$$$word"
+      TZ: "Europe/Warsaw"
+      POSTGRES_INITDB_ARGS: "--locale-provider=icu --icu-locale=pl-PL"
     ports:
       - "127.0.0.1:15432:5432"
     volumes:
@@ -33,6 +35,13 @@ services:
       timeout: "10s"
       retries: 40
       start_period: "5s"
+    command:
+      - "-c"
+      - "timezone=Europe/Warsaw"
+      - "-c"
+      - "max_connections=200"
+      - "-c"
+      - "search_path=$$user,public"
   mysql:
     image: "mysql:8.4"
     environment:
@@ -58,6 +67,9 @@ services:
       timeout: "10s"
       retries: 40
       start_period: "5s"
+    command:
+      - "--character-set-server=utf8mb4"
+      - "--collation-server=utf8mb4_pl_0900_ai_ci"
   mssql:
     image: "mcr.microsoft.com/mssql/server:2025-latest"
     platform: "linux/amd64"
@@ -65,6 +77,7 @@ services:
       ACCEPT_EULA: "Y"
       MSSQL_PID: "Developer"
       MSSQL_SA_PASSWORD: "Str0ng#Pass"
+      MSSQL_COLLATION: "Polish_CI_AS"
     ports:
       - "127.0.0.1:1433:1433"
     volumes:
@@ -220,7 +233,10 @@ services:
     command:
       - "sh"
       - "-c"
-      - "set -e\nif [ -z \"$$(ls -A /data)\" ]; then\n  redis-server --port 6380 --bind 127.0.0.1 --requirepass \"$$REDISCLI_AUTH\" --appendonly yes --dir /data &\n  until redis-cli -p 6380 ping 2>/dev/null | grep -q PONG; do sleep 0.2; done\n  echo \"DBDock: loading the sample data\"\n  redis-cli -p 6380 < /dbdock/seed.redis > /dev/null\n  redis-cli -p 6380 shutdown\n  wait\nfi\nexec docker-entrypoint.sh redis-server --requirepass \"$$REDISCLI_AUTH\" --appendonly yes\n"
+      - "set -e\nif [ -z \"$$(ls -A /data)\" ]; then\n  redis-server --port 6380 --bind 127.0.0.1 --requirepass \"$$REDISCLI_AUTH\" --appendonly yes --dir /data &\n  until redis-cli -p 6380 ping 2>/dev/null | grep -q PONG; do sleep 0.2; done\n  echo \"DBDock: loading the sample data\"\n  redis-cli -p 6380 < /dbdock/seed.redis > /dev/null\n  redis-cli -p 6380 shutdown\n  wait\nfi\nexec docker-entrypoint.sh redis-server --requirepass \"$$REDISCLI_AUTH\" --appendonly yes \"$$@\"\n"
+      - "redis"
+      - "--maxmemory"
+      - "256mb"
     environment:
       REDISCLI_AUTH: "tester123"
     ports:

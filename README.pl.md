@@ -53,10 +53,13 @@ masz go zainstalowanego.
 - **Przeniesienie danych na nową wersję**: po zmianie wersji
   w **Ustawieniach** przycisk **Zastosuj i przenieś dane** robi zrzut starą
   wersją i wczytuje go do nowej, na przykład PostgreSQL 13 → 17.
-- **Ikona w zasobniku** (Windows i macOS): zamknięcie okna chowa DBDock do
-  zasobnika, a z menu ikony uruchomisz i zatrzymasz bazy. DBDock może też
-  startować razem z systemem. (Na macOS nie było to jeszcze sprawdzone na
-  prawdziwym Macu; daj znać, jak działa.)
+- **Ikona w zasobniku** (Windows, macOS i Linux): zamknięcie okna chowa
+  DBDock do zasobnika, a z menu ikony uruchomisz i zatrzymasz bazy. DBDock
+  może też startować razem z systemem. Na Linuksie ikona wymaga pulpitu,
+  który pokazuje ikony w zasobniku (KDE, Xfce, Cinnamon, GNOME z
+  rozszerzeniem AppIndicator); gdzie indziej okno zamyka się jak dotąd. (Na
+  macOS i Linuksie nie było to jeszcze sprawdzone na prawdziwym pulpicie;
+  daj znać, jak działa.)
 - **Zużycie CPU i pamięci** każdej działającej bazy na jej karcie.
 - **Grupy**: przypisz bazy do grup, np. „Sklep” albo „Klient X” (także od
   razu przy dodawaniu), pokaż jedną grupę i uruchom albo zatrzymaj ją naraz.
@@ -78,13 +81,24 @@ masz go zainstalowanego.
   danych albo na istniejącej bazie przez **Skrypty → Uruchom teraz**
   (wszystkie bazy oprócz InterBase i Redis).
 - **Kopie**: zapisz dane bazy i przywróć je później, na przykład przed
-  każdym testem. Kopia pasuje do wersji, z którą ją zapisano. Kopię można
+  każdym testem, z opisem w rodzaju „przed migracją 42”. Kopia pasuje do
+  wersji, z którą ją zapisano. Kopię można
   wyeksportować jako jeden plik `.zip` i zaimportować na innym komputerze.
   **Resetuj dane** najpierw zapisuje kopię (można to wyłączyć), a każda
   karta pokazuje, ile miejsca zajmują dane i ich kopie.
 - **Ustawienia każdej bazy**: wersja obrazu, port, nazwa bazy, użytkownik
   i hasła, z walidacją na żywo (konflikty portów, zajęte porty, polityka
   haseł SQL Server).
+- **Inne obrazy**: PostgreSQL z PostGIS, pgvector albo TimescaleDB, Percona
+  Server zamiast MySQL albo dowolny własny obraz, który przyjmuje te same
+  ustawienia co oficjalny.
+- **Ustawienia serwera**: strefa czasowa, collation (locale ICU w
+  PostgreSQL, np. `pl-PL`, collation MySQL, MariaDB i SQL Server) i parametry
+  serwera, np. `max_connections=200`, po jednym w linii.
+- **Udostępnianie zestawu**: **Eksportuj zestaw** w menu ⋮ zapisuje bazy
+  (albo pokazaną grupę) z ustawieniami i skryptami do jednego pliku
+  `.toml`; **Importuj zestaw** dodaje je na innym komputerze jako nowe bazy,
+  przesuwając zajęte porty.
 - **Logi** każdej bazy, pełne wyjście każdego polecenia Dockera i czytelne
   komunikaty błędów. Gdy baza nie startuje, karta pokazuje dlaczego
   (nieudany healthcheck albo błąd z logu) i proponuje reset, gdy dane
@@ -139,8 +153,8 @@ Pobierz plik dla swojego systemu z
 |---|---|
 | Windows x86_64 | `dbdock-vX.Y.Z-windows-x86_64.exe` |
 | Linux x86_64 | `dbdock-vX.Y.Z-linux-x86_64.tar.gz` |
-| macOS Apple Silicon (eksperymentalnie) | `dbdock-vX.Y.Z-macos-aarch64.tar.gz` |
-| macOS Intel (eksperymentalnie) | `dbdock-vX.Y.Z-macos-x86_64.tar.gz` |
+| macOS, Apple Silicon i Intel (eksperymentalnie) | `dbdock-vX.Y.Z-macos-universal.dmg` |
+| macOS, sam plik wykonywalny | `dbdock-vX.Y.Z-macos-aarch64.tar.gz`, `dbdock-vX.Y.Z-macos-x86_64.tar.gz` |
 
 Nie ma instalatora: umieść plik wykonywalny w dowolnym miejscu i uruchom go.
 Sumy kontrolne są w `SHA256SUMS.txt`. Każdy plik wydania ma też podpisane
@@ -154,8 +168,11 @@ gh attestation verify dbdock-vX.Y.Z-windows-x86_64.exe --repo Pascold/DBDock
 
 - **Windows**: plik nie jest jeszcze podpisany, więc SmartScreen może
   ostrzec przy pierwszym uruchomieniu (*Więcej informacji → Uruchom mimo to*).
-- **macOS**: plik nie jest notaryzowany. Po rozpakowaniu jednorazowo usuń
-  flagę kwarantanny: `xattr -d com.apple.quarantine ./dbdock`.
+- **macOS**: otwórz plik `.dmg` i przeciągnij DBDock do Programów. Aplikacja
+  nie jest jeszcze notaryzowana, więc jednorazowo usuń flagę kwarantanny:
+  `xattr -dr com.apple.quarantine /Applications/DBDock.app` (albo zezwól na
+  nią w Ustawieniach systemowych → Prywatność i ochrona po pierwszej
+  próbie). Dla pliku z `.tar.gz`: `xattr -d com.apple.quarantine ./dbdock`.
 - **Linux**: `tar xzf dbdock-*.tar.gz && ./dbdock-*/dbdock`.
 
 > **Obsługa macOS jest eksperymentalna.** Wersje na macOS kompilują się i
@@ -336,7 +353,7 @@ który sprawdza wygenerowane pliki przez `docker compose config`.
 ## Plany
 
 - Kolejne silniki: Oracle Database Free, IBM Db2, ClickHouse.
-- Podpisane i notaryzowane wydania, paczka aplikacji dla macOS.
+- Podpisane i notaryzowane wydania.
 
 Pomysły i pull requesty są mile widziane.
 

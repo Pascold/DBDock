@@ -29,6 +29,7 @@ impl Engine for MsSql {
             lan_access: false,
             autostart: false,
             memory_mb: 0,
+            ..EngineSettings::default()
         }
     }
 
@@ -44,6 +45,8 @@ impl Engine for MsSql {
             Field::LanAccess,
             Field::Memory,
             Field::Autostart,
+            Field::Timezone,
+            Field::Collation,
         ]
     }
 
@@ -55,8 +58,27 @@ impl Engine for MsSql {
         Some("sa")
     }
 
-    fn image(&self, s: &EngineSettings) -> String {
-        format!("mcr.microsoft.com/mssql/server:{}", s.version)
+    fn repository(&self) -> &'static str {
+        "mcr.microsoft.com/mssql/server"
+    }
+
+    fn collation_suggestions(&self) -> &'static [&'static str] {
+        &[
+            "SQL_Latin1_General_CP1_CI_AS",
+            "Polish_CI_AS",
+            "Latin1_General_100_CI_AS_SC_UTF8",
+            "Polish_100_CI_AS_SC_UTF8",
+        ]
+    }
+
+    fn server_env(&self, s: &EngineSettings) -> Vec<(&'static str, String)> {
+        let mut env = Vec::new();
+        for (name, value) in [("TZ", &s.timezone), ("MSSQL_COLLATION", &s.collation)] {
+            if !value.trim().is_empty() {
+                env.push((name, value.trim().to_owned()));
+            }
+        }
+        env
     }
 
     fn services(&self, db: &Database, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {

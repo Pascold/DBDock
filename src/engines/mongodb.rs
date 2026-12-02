@@ -23,11 +23,13 @@ impl Engine for MongoDb {
             lan_access: false,
             autostart: false,
             memory_mb: 0,
+            ..EngineSettings::default()
         }
     }
 
     fn fields(&self) -> &'static [Field] {
         &[
+            Field::Image,
             Field::Version,
             Field::Port,
             Field::Database,
@@ -37,6 +39,7 @@ impl Engine for MongoDb {
             Field::LanAccess,
             Field::Memory,
             Field::Autostart,
+            Field::Parameters,
         ]
     }
 
@@ -49,8 +52,16 @@ impl Engine for MongoDb {
         &["6.0"]
     }
 
-    fn image(&self, s: &EngineSettings) -> String {
-        format!("mongo:{}", s.version)
+    fn repository(&self) -> &'static str {
+        "mongo"
+    }
+
+    fn parameters_example(&self) -> &'static str {
+        "wiredTigerCacheSizeGB=1"
+    }
+
+    fn server_args(&self, s: &EngineSettings) -> Vec<String> {
+        super::dash_parameters(s)
     }
 
     fn services(&self, db: &Database, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {

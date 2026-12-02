@@ -36,6 +36,9 @@ struct Meta {
     /// Saved automatically before "Reset data".
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     before_reset: bool,
+    /// The user's description ("before migration 42").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    note: String,
 }
 
 /// One saved snapshot.
@@ -51,6 +54,8 @@ pub struct Snapshot {
     pub before_reset: bool,
     /// Bytes on disk.
     pub size: u64,
+    /// The user's description; empty for none.
+    pub note: String,
 }
 
 impl Snapshot {
@@ -150,6 +155,7 @@ fn read(engine: EngineId, dir: &Path) -> Option<Snapshot> {
         complete,
         before_reset: meta.before_reset,
         size: dir_size(dir),
+        note: meta.note,
     })
 }
 
@@ -217,6 +223,7 @@ pub fn prepare(
         version: version.to_owned(),
         created,
         before_reset,
+        note: String::new(),
     };
     let text = toml::to_string(&meta).map_err(std::io::Error::other)?;
     std::fs::write(dir.join(META), text)?;
@@ -228,7 +235,32 @@ pub fn prepare(
         complete: false,
         before_reset,
         size: 0,
+        note: String::new(),
     })
+}
+
+/// Longest description kept.
+pub const NOTE_MAX: usize = 200;
+
+/// Sets the description of a snapshot (empty removes it). Line breaks are
+/// replaced by spaces and the text is cut at [`NOTE_MAX`] characters.
+pub fn set_note(snapshot: &Snapshot, note: &str) -> std::io::Result<()> {
+    let path = snapshot.dir.join(META);
+    let text = std::fs::read_to_string(&path)?;
+    let mut meta: Meta = toml::from_str(&text).map_err(std::io::Error::other)?;
+    meta.note = clean_note(note);
+    let text = toml::to_string(&meta).map_err(std::io::Error::other)?;
+    crate::config::write_atomic(&path, text.as_bytes()).map_err(std::io::Error::other)
+}
+
+/// One line of at most [`NOTE_MAX`] characters.
+pub fn clean_note(note: &str) -> String {
+    note.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(NOTE_MAX)
+        .collect()
 }
 
 /// Deletes a snapshot folder.
@@ -559,6 +591,7 @@ mod tests {
             complete: true,
             before_reset: false,
             size: 0,
+            note: String::new(),
         }
     }
 
@@ -688,6 +721,13 @@ mod tests {
         for archive in archives(db.engine) {
             std::fs::write(snapshot.dir.join(&archive), format!("data of {archive}")).unwrap();
         }
+        set_note(
+            &snapshot,
+            "  before
+ migration   42 ",
+        )
+        .unwrap();
+        assert_eq!(list(&paths, &db)[0].note, "before migration 42");
         snapshot.complete = true;
         let file = dir.path().join(export_file_name(&db, &snapshot));
         export(&snapshot, db.engine, &file).unwrap();
@@ -703,6 +743,7 @@ mod tests {
         assert!(imported[0].complete);
         assert!(imported[0].before_reset);
         assert_eq!(imported[0].version, "2020");
+        assert_eq!(imported[0].note, "before migration 42");
         for archive in archives(db.engine) {
             assert_eq!(
                 std::fs::read_to_string(imported[0].dir.join(&archive)).unwrap(),
@@ -771,6 +812,7 @@ mod tests {
             complete: true,
             before_reset: false,
             size: 0,
+            note: String::new(),
         };
         let list: Vec<Snapshot> = (0..5).rev().map(snapshot).collect();
         let old: Vec<&str> = older_than(&list, 3)

@@ -26,11 +26,13 @@ impl Engine for Redis {
             lan_access: false,
             autostart: false,
             memory_mb: 0,
+            ..EngineSettings::default()
         }
     }
 
     fn fields(&self) -> &'static [Field] {
         &[
+            Field::Image,
             Field::Version,
             Field::Port,
             Field::Password,
@@ -38,6 +40,7 @@ impl Engine for Redis {
             Field::LanAccess,
             Field::Memory,
             Field::Autostart,
+            Field::Parameters,
         ]
     }
 
@@ -45,8 +48,12 @@ impl Engine for Redis {
         &["8.4", "8.2", "7.4", "7.2", "6.2"]
     }
 
-    fn image(&self, s: &EngineSettings) -> String {
-        format!("redis:{}", s.version)
+    fn repository(&self) -> &'static str {
+        "redis"
+    }
+
+    fn parameters_example(&self) -> &'static str {
+        "maxmemory=256mb"
     }
 
     fn services(&self, db: &Database, ctx: &ComposeContext<'_>) -> Vec<(String, Yaml)> {
@@ -62,7 +69,16 @@ impl Engine for Redis {
         let service = compose::service(self.image(s))
             .with(
                 "command",
-                Yaml::strings(["sh", "-c", &start_script(s.seed)]),
+                Yaml::strings(
+                    [
+                        "sh".to_owned(),
+                        "-c".to_owned(),
+                        start_script(s.seed),
+                        "redis".to_owned(),
+                    ]
+                    .into_iter()
+                    .chain(server_parameters(s).iter().map(|a| compose::escape(a))),
+                ),
             )
             // redis-cli reads the password from REDISCLI_AUTH: the health
             // check and `docker exec … redis-cli` need no -a.
@@ -149,8 +165,21 @@ fn start_script(seed: bool) -> String {
     };
     format!(
         "set -e\n{load}exec docker-entrypoint.sh redis-server \
-         --requirepass \"$$REDISCLI_AUTH\" --appendonly yes\n"
+         --requirepass \"$$REDISCLI_AUTH\" --appendonly yes \"$$@\"\n"
     )
+}
+
+/// Server parameters as `redis-server` arguments: `--name` and the words of
+/// the value (`save=900 1` gives `--save 900 1`). The start script passes
+/// them on with `"$@"`.
+fn server_parameters(s: &EngineSettings) -> Vec<String> {
+    s.parameter_pairs()
+        .into_iter()
+        .flat_map(|(name, value)| {
+            let words: Vec<String> = value.split_whitespace().map(str::to_owned).collect();
+            std::iter::once(format!("--{name}")).chain(words)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -170,5 +199,16 @@ mod tests {
             info.strings[2].1,
             "docker exec -it dbdock-redis-1 redis-cli"
         );
+    }
+
+    #[test]
+    fn parameters_go_to_the_server() {
+        let mut s = Redis.default_settings();
+        s.parameters = "maxmemory=256mb\nsave=900 1 300 10".into();
+        assert_eq!(
+            server_parameters(&s),
+            ["--maxmemory", "256mb", "--save", "900", "1", "300", "10"]
+        );
+        assert!(start_script(false).ends_with("--appendonly yes \"$$@\"\n"));
     }
 }
