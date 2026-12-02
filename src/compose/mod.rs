@@ -180,6 +180,13 @@ fn fill_init_dir(paths: &AppPaths, db: &Database) -> Result<(), ConfigError> {
         }
     }
     let engine = db.engine.engine();
+    // The variant's extension first, so the seed and scripts can use it.
+    if let Some(variant) = engine.variant(&db.settings) {
+        if !variant.init_sql.is_empty() {
+            let name = format!("05-dbdock-extension.{}", engine.script_extension());
+            write_atomic(&dir.join(name), variant.init_sql.as_bytes())?;
+        }
+    }
     if db.settings.seed {
         if let Some(sql) = engine.seed_sql() {
             let name = format!("10-dbdock-seed.{}", engine.script_extension());
@@ -311,6 +318,32 @@ mod tests {
         settings(&mut config, EngineId::MariaDb).enabled = false;
         settings(&mut config, EngineId::InterBase).enabled = true;
         insta::assert_snapshot!(render(&config, Some((1000, 1000))));
+    }
+
+    #[test]
+    fn variants_enable_their_extension_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        let mut config = AppConfig::default();
+        let pg = settings(&mut config, EngineId::Postgres);
+        pg.image = "postgis/postgis".into();
+        pg.version = "19-3.7".into();
+        write_files(&config, &ComposeContext::for_host(&paths)).unwrap();
+        let init = paths.init_dir("postgres");
+        let mut names: Vec<String> = std::fs::read_dir(&init)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["05-dbdock-extension.sql", "10-dbdock-seed.sql"]);
+        assert_eq!(
+            std::fs::read_to_string(init.join("05-dbdock-extension.sql")).unwrap(),
+            "CREATE EXTENSION IF NOT EXISTS postgis;\n"
+        );
+        // The official image gets none.
+        settings(&mut config, EngineId::Postgres).image.clear();
+        write_files(&config, &ComposeContext::for_host(&paths)).unwrap();
+        assert!(!init.join("05-dbdock-extension.sql").exists());
     }
 
     /// Writes the files of one database with server settings into

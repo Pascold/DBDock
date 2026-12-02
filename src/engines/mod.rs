@@ -136,6 +136,10 @@ pub struct Variant {
     pub label: &'static str,
     /// Suggested tags, newest first.
     pub tags: &'static [&'static str],
+    /// SQL run first when the data is created, e.g. to enable the
+    /// extension: DBDock mounts its own init folder over the image's, so
+    /// the image's own init scripts do not run.
+    pub init_sql: &'static str,
 }
 
 /// Time zones offered as suggestions.

@@ -46,7 +46,7 @@ impl Engine for Postgres {
     }
 
     fn version_suggestions(&self) -> &'static [&'static str] {
-        &["18", "17", "16", "15", "14", "13"]
+        &["19", "18", "17", "16", "15", "14", "13"]
     }
 
     // 13 ended in November 2025, 14 in November 2026.
@@ -63,17 +63,20 @@ impl Engine for Postgres {
             Variant {
                 repository: "postgis/postgis",
                 label: "PostGIS",
-                tags: &["18-3.7", "17-3.7", "16-3.7", "15-3.7", "14-3.7"],
+                tags: &["19-3.7", "18-3.7", "17-3.7", "16-3.7", "15-3.7", "14-3.7"],
+                init_sql: "CREATE EXTENSION IF NOT EXISTS postgis;\n",
             },
             Variant {
                 repository: "pgvector/pgvector",
                 label: "pgvector",
-                tags: &["pg18", "pg17", "pg16", "pg15", "pg14"],
+                tags: &["pg19", "pg18", "pg17", "pg16", "pg15", "pg14"],
+                init_sql: "CREATE EXTENSION IF NOT EXISTS vector;\n",
             },
             Variant {
                 repository: "timescale/timescaledb",
                 label: "TimescaleDB",
                 tags: &["latest-pg18", "latest-pg17", "latest-pg16", "latest-pg15"],
+                init_sql: "CREATE EXTENSION IF NOT EXISTS timescaledb;\n",
             },
         ]
     }
@@ -283,7 +286,7 @@ mod tests {
         s.image = "pgvector/pgvector".into();
         s.version = "pg17".into();
         assert_eq!(Postgres.image(&s), "pgvector/pgvector:pg17");
-        assert_eq!(Postgres.tag_suggestions(&s)[0], "pg18");
+        assert_eq!(Postgres.tag_suggestions(&s)[0], "pg19");
     }
 
     #[test]

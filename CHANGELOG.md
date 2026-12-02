@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of MySQL, or any repository typed in (for every engine but SQLite
   and InterBase). Picking one switches to a tag of the same major version;
   the data folder of PostgreSQL follows the version in tags like `pg18`.
+  The variant's extension (`postgis`, `vector`, `timescaledb`) is created
+  when the data is created.
   The Images window counts these images too.
 - **Server settings** in a collapsible section of Settings: time zone
   (PostgreSQL, MySQL, MariaDB, SQL Server, Firebird), collation the data is
@@ -42,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- PostgreSQL 19 is suggested (also `19-3.7` for PostGIS and `pg19` for
+  pgvector).
 - Both macOS builds run on one GitHub runner, so a release no longer waits
   for a second macOS machine.
 - The settings window scrolls when it is taller than the DBDock window.

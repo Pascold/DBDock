@@ -68,6 +68,7 @@ impl Engine for MySql {
             repository: "percona/percona-server",
             label: "Percona Server",
             tags: &["8.4", "8.0"],
+            init_sql: "",
         }]
     }
 
