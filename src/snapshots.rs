@@ -64,7 +64,10 @@ impl Snapshot {
     pub fn fits(&self, db: &Database) -> bool {
         db.engine == EngineId::Sqlite
             || self.version_unknown()
-            || self.version.trim() == db.settings.version.trim()
+            || db
+                .engine
+                .engine()
+                .data_compatible(&self.version, &db.settings.version)
     }
 
     /// The data came from a version DBDock could not tell (saved before the
@@ -625,6 +628,18 @@ mod tests {
         let mut other = db.clone();
         other.settings.version = "16".into();
         assert!(!first_listed.fits(&other));
+        // The same major version in a variant (PostGIS) fits.
+        other.settings.image = "postgis/postgis".into();
+        other.settings.version = format!("{}-3.7", db.settings.version);
+        assert!(first_listed.fits(&other));
+        // Other engines still need the very same tag.
+        let mut mysql = snapshot("/x/snapshots/mysql/s", "8.4");
+        let mut my = Database::first(EngineId::MySql);
+        assert!(mysql.fits(&my));
+        my.settings.version = "8.4.3".into();
+        assert!(!mysql.fits(&my));
+        mysql.version = "8.4.3".into();
+        assert!(mysql.fits(&my));
 
         // Other databases and stray folders are ignored.
         assert!(list(&paths, &Database::first(EngineId::MySql)).is_empty());

@@ -18,6 +18,8 @@ pub struct SetupWindow {
     pub entries: Vec<Entry>,
     /// Ticked entries.
     pub selected: Vec<bool>,
+    /// Ports probed while the window is open: free or not.
+    pub probed: std::cell::RefCell<std::collections::HashMap<u16, bool>>,
 }
 
 impl DbDockApp {
@@ -83,6 +85,7 @@ impl DbDockApp {
                     file,
                     entries,
                     selected,
+                    probed: Default::default(),
                 });
             }
             Err(error) => self.toasts.error(tf(
@@ -104,7 +107,11 @@ impl DbDockApp {
             .zip(&window.selected)
             .filter(|(_, &on)| on)
         {
-            let Some(mut db) = setup::add(&mut self.config, entry) else {
+            let Some(mut db) = setup::add(
+                &mut self.config,
+                entry,
+                crate::config::validate::is_port_free,
+            ) else {
                 continue;
             };
             // InterBase needs its wizard (and license) before it may start.
@@ -174,12 +181,17 @@ impl DbDockApp {
                         if !allowed {
                             *selected = false;
                         }
-                        let port = if *selected {
-                            setup::add(&mut preview, entry)
+                        let port =
+                            if *selected {
+                                setup::add(&mut preview, entry, |port| {
+                                    *window.probed.borrow_mut().entry(port).or_insert_with(|| {
+                                        crate::config::validate::is_port_free(port)
+                                    })
+                                })
                                 .map_or(db.settings.port, |d| d.settings.port)
-                        } else {
-                            db.settings.port
-                        };
+                            } else {
+                                db.settings.port
+                            };
                         ui.horizontal(|ui| {
                             ui.add_enabled(allowed, egui::Checkbox::without_text(selected));
                             ui.vertical(|ui| {

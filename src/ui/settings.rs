@@ -106,8 +106,7 @@ impl SettingsDraft {
         // different PostgreSQL major or a downgrade). SQLite keeps a plain
         // file that any version reads.
         let version_changed = id != EngineId::Sqlite
-            && (self.settings.version != self.original.version
-                || self.settings.image.trim() != self.original.image.trim());
+            && !engine.data_compatible(&self.original.version, &self.settings.version);
 
         let mut outcome = SettingsOutcome::Open;
         let mut open = true;

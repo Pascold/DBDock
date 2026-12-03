@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Switching PostgreSQL to a variant of the same major version (`17` to
+  PostGIS `17-3.7` or pgvector `pg17`) no longer warns that the data may not
+  start or offers to move the data: the data fits as it is.
+- Snapshots of PostgreSQL fit every tag of the same major version, so a
+  snapshot saved with `17` restores into `17-3.7` and back.
+- **Import setup** also moves a database off a port another program
+  listens on (a PostgreSQL installed on the computer, for example), not only
+  off ports of other DBDock databases.
+
 ## [0.4.0] - 2026-12-03
 
 ### Added

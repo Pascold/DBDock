@@ -81,6 +81,17 @@ impl Engine for Postgres {
         ]
     }
 
+    // The on-disk format changes only between major versions.
+    fn data_compatible(&self, a: &str, b: &str) -> bool {
+        if a.trim() == b.trim() {
+            return true;
+        }
+        matches!(
+            (major_version(a), major_version(b)),
+            (Some(x), Some(y)) if x == y
+        )
+    }
+
     fn collation_suggestions(&self) -> &'static [&'static str] {
         &["pl-PL", "en-US", "de-DE", "fr-FR", "cs-CZ", "und"]
     }
@@ -252,6 +263,29 @@ mod tests {
         assert_eq!(data_dir("latest-pg16"), "/var/lib/postgresql/data");
         assert_eq!(data_dir("0.8.1-pg17"), "/var/lib/postgresql/data");
         assert_eq!(major_version("alpine3.20"), None);
+    }
+
+    #[test]
+    fn data_of_the_same_major_version_is_compatible() {
+        for (a, b) in [
+            ("17", "17"),
+            ("17", "17-3.7"),
+            ("17", "pg17"),
+            ("pg17", "latest-pg17"),
+            ("17.2", "17.6-alpine"),
+            ("latest", "latest"),
+        ] {
+            assert!(Postgres.data_compatible(a, b), "{a} {b}");
+        }
+        for (a, b) in [
+            ("17", "18"),
+            ("17", "18-3.7"),
+            ("pg16", "pg17"),
+            ("17", "latest"),
+            ("latest", "alpine"),
+        ] {
+            assert!(!Postgres.data_compatible(a, b), "{a} {b}");
+        }
     }
 
     #[test]

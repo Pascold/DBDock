@@ -173,6 +173,13 @@ pub trait Engine: Sync {
         &[]
     }
 
+    /// True if data written by image tag `a` opens with tag `b`. By default
+    /// only the same tag is trusted; PostgreSQL compares the major version,
+    /// so `17`, `17-3.7` (PostGIS) and `pg17` (pgvector) share their data.
+    fn data_compatible(&self, a: &str, b: &str) -> bool {
+        a.trim() == b.trim()
+    }
+
     /// True if `version` is an end-of-life tag or a more specific tag of one
     /// (`13.4`, `13-alpine`).
     fn is_eol(&self, version: &str) -> bool {

@@ -125,9 +125,13 @@ fn safe_file_name(name: &str) -> Option<String> {
 }
 
 /// Adds `entry` to `config` as a new database with a free id, its port if
-/// no other database uses it (the next free one otherwise), its name, group
-/// and settings. Returns it, or `None` if the engine allows no more.
-pub fn add(config: &mut AppConfig, entry: &Entry) -> Option<Database> {
+/// no other database uses it and `port_free` says nothing else listens there
+/// (the next such port otherwise), its name, group and settings. Returns it, or `None` if the engine allows no more.
+pub fn add(
+    config: &mut AppConfig,
+    entry: &Entry,
+    port_free: impl Fn(u16) -> bool,
+) -> Option<Database> {
     let engine = entry.db.engine;
     if !config.can_add(engine) {
         return None;
@@ -140,7 +144,9 @@ pub fn add(config: &mut AppConfig, entry: &Entry) -> Option<Database> {
     db.id = id;
     if db.settings.port != 0 {
         let used: Vec<u16> = config.databases.iter().map(|d| d.settings.port).collect();
-        while used.contains(&db.settings.port) && db.settings.port < u16::MAX {
+        while (used.contains(&db.settings.port) || !port_free(db.settings.port))
+            && db.settings.port < u16::MAX
+        {
             db.settings.port += 1;
         }
     }
@@ -245,7 +251,7 @@ mod tests {
         assert!(entries[1].scripts.is_empty());
 
         // Into the same configuration: new ids and free ports.
-        let added = add(&mut config, &entries[0]).unwrap();
+        let added = add(&mut config, &entries[0], |_| true).unwrap();
         assert_eq!(added.id, "postgres-2");
         assert_eq!(added.settings.port, 5433);
         assert_eq!(added.settings.image, "postgis/postgis");
@@ -261,8 +267,13 @@ mod tests {
             databases: Vec::new(),
             ..AppConfig::default()
         };
-        let added = add(&mut empty, &entries[1]).unwrap();
+        let added = add(&mut empty, &entries[1], |_| true).unwrap();
         assert_eq!((added.id.as_str(), added.settings.port), ("redis", 6379));
+
+        // A port another program listens on is skipped too.
+        let busy = [6380, 6381];
+        let added = add(&mut empty, &entries[1], |port| !busy.contains(&port)).unwrap();
+        assert_eq!(added.settings.port, 6382);
     }
 
     #[test]
