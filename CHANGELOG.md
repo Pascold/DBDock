@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-03
+
 ### Fixed
 
 - Switching PostgreSQL to a variant of the same major version (`17` to
@@ -352,7 +354,8 @@ old versions, and clearer InterBase license handling.
 - Release builds for Windows x86_64, Linux x86_64 and macOS (x86_64, aarch64)
   with SHA-256 checksums.
 
-[Unreleased]: https://github.com/Pascold/DBDock/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Pascold/DBDock/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/Pascold/DBDock/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Pascold/DBDock/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Pascold/DBDock/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Pascold/DBDock/compare/v0.1.7...v0.2.0
