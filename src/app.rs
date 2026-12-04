@@ -932,7 +932,9 @@ impl DbDockApp {
             return;
         }
         let version = crate::docker::status::data_version(&source, &self.containers);
-        let snapshot = match crate::snapshots::prepare(&self.paths, &copy, &version, false) {
+        let image = crate::docker::status::data_image(&source, &self.containers);
+        let snapshot = match crate::snapshots::prepare(&self.paths, &copy, &version, &image, false)
+        {
             Ok(snapshot) => snapshot,
             Err(e) => {
                 self.toasts.error(tf(
@@ -1207,7 +1209,8 @@ impl DbDockApp {
             return self.reset_now(id);
         }
         let version = crate::docker::status::data_version(&db, &self.containers);
-        let snapshot = match crate::snapshots::prepare(&self.paths, &db, &version, true) {
+        let image = crate::docker::status::data_image(&db, &self.containers);
+        let snapshot = match crate::snapshots::prepare(&self.paths, &db, &version, &image, true) {
             Ok(snapshot) => snapshot,
             Err(e) => {
                 self.toasts.error(tf(
@@ -1394,7 +1397,8 @@ impl DbDockApp {
             return;
         };
         let version = crate::docker::status::data_version(&db, &self.containers);
-        let snapshot = match crate::snapshots::prepare(&self.paths, &db, &version, false) {
+        let image = crate::docker::status::data_image(&db, &self.containers);
+        let snapshot = match crate::snapshots::prepare(&self.paths, &db, &version, &image, false) {
             Ok(snapshot) => snapshot,
             Err(e) => {
                 self.toasts.error(tf(

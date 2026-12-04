@@ -109,6 +109,32 @@ pub fn data_version(db: &Database, containers: &[ContainerState]) -> String {
         .to_owned()
 }
 
+/// Image repository the existing data of `db` was written with: of its
+/// server container (which may still be the old one after the image was
+/// changed in the settings), the configured one without a container.
+pub fn data_image(db: &Database, containers: &[ContainerState]) -> String {
+    containers
+        .iter()
+        .find(|c| c.service == db.service())
+        .map(|c| image_repository(&c.image).to_owned())
+        .unwrap_or_else(|| db.engine.engine().image_repository(&db.settings))
+}
+
+/// `postgis/postgis` of `postgis/postgis:17-3.7`, `host:5000/x` of
+/// `host:5000/x`; a `docker.io/` or `docker.io/library/` prefix is dropped.
+fn image_repository(image: &str) -> &str {
+    let name_start = image.rfind('/').map_or(0, |i| i + 1);
+    let repository = match image[name_start..].find(':') {
+        Some(colon) => &image[..name_start + colon],
+        None => image,
+    };
+    let repository = repository.split('@').next().unwrap_or(repository);
+    repository
+        .strip_prefix("docker.io/library/")
+        .or_else(|| repository.strip_prefix("docker.io/"))
+        .unwrap_or(repository)
+}
+
 /// `17` of `postgres:17`, `2022-latest` of
 /// `mcr.microsoft.com/mssql/server:2022-latest`; none for `host:5000/x`.
 fn image_tag(image: &str) -> Option<&str> {
@@ -222,6 +248,30 @@ mod tests {
             incompatible_data: true,
         });
         assert_eq!(data_version(&first(EngineId::Postgres), &[old]), "");
+    }
+
+    #[test]
+    fn image_of_the_data() {
+        assert_eq!(
+            image_repository("postgis/postgis:17-3.7"),
+            "postgis/postgis"
+        );
+        assert_eq!(
+            image_repository("docker.io/library/postgres:17"),
+            "postgres"
+        );
+        assert_eq!(image_repository("localhost:5000/pg"), "localhost:5000/pg");
+        assert_eq!(
+            image_repository("localhost:5000/pg:17"),
+            "localhost:5000/pg"
+        );
+        assert_eq!(image_repository("postgres@sha256:ab"), "postgres");
+
+        let db = first(EngineId::Postgres);
+        assert_eq!(data_image(&db, &[]), "postgres");
+        let mut old = c("postgres", "running", "healthy", 0);
+        old.image = "pgvector/pgvector:pg17".into();
+        assert_eq!(data_image(&db, &[old]), "pgvector/pgvector");
     }
 
     #[test]

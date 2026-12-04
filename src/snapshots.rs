@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::compose::PROJECT;
 use crate::config::Database;
 use crate::docker::compose_args;
-use crate::engines::EngineId;
+use crate::engines::{EngineId, Variant};
 use crate::paths::AppPaths;
 
 /// Image used to pack and unpack the archives.
@@ -31,6 +31,10 @@ struct Meta {
     /// Image tag of the engine when the snapshot was taken; empty when the
     /// data belonged to an unknown version.
     version: String,
+    /// Image repository of the server that wrote the data (`postgis/postgis`);
+    /// empty in snapshots of DBDock before 0.4.2.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    image: String,
     /// Seconds since the Unix epoch.
     created: u64,
     /// Saved automatically before "Reset data".
@@ -47,6 +51,8 @@ pub struct Snapshot {
     pub name: String,
     pub dir: PathBuf,
     pub version: String,
+    /// Image repository the data was written with; empty if not known.
+    pub image: String,
     pub created: u64,
     /// All archives exist; false while saving or after a failed save.
     pub complete: bool,
@@ -75,6 +81,26 @@ impl Snapshot {
     /// restored with any version, at the user's risk.
     pub fn version_unknown(&self) -> bool {
         self.version.trim().is_empty()
+    }
+
+    /// The image variant the data was written with (PostGIS, pgvector...),
+    /// if `db` now uses another image: the variant's extension is in the
+    /// data, but its library is not in the image, so its functions fail.
+    pub fn missing_variant(&self, db: &Database) -> Option<&'static Variant> {
+        let engine = db.engine.engine();
+        let variant = self.variant(db.engine)?;
+        let current = engine.image_repository(&db.settings);
+        (!variant.init_sql.is_empty() && current != variant.repository).then_some(variant)
+    }
+
+    /// The image variant the data was written with, if it was one.
+    pub fn variant(&self, engine: EngineId) -> Option<&'static Variant> {
+        let image = self.image.trim();
+        engine
+            .engine()
+            .variants()
+            .iter()
+            .find(|v| v.repository == image)
     }
 }
 
@@ -154,6 +180,7 @@ fn read(engine: EngineId, dir: &Path) -> Option<Snapshot> {
         name: dir.file_name()?.to_string_lossy().into_owned(),
         dir: dir.to_owned(),
         version: meta.version,
+        image: meta.image,
         created: meta.created,
         complete,
         before_reset: meta.before_reset,
@@ -208,11 +235,13 @@ pub(crate) fn now() -> u64 {
 }
 
 /// Creates the folder and metadata of a new snapshot named after the time.
-/// `version` is the version the data belongs to (empty if unknown).
+/// `version` is the version the data belongs to (empty if unknown) and
+/// `image` the repository of the image that wrote it.
 pub fn prepare(
     paths: &AppPaths,
     db: &Database,
     version: &str,
+    image: &str,
     before_reset: bool,
 ) -> std::io::Result<Snapshot> {
     let created = now();
@@ -224,6 +253,7 @@ pub fn prepare(
     let meta = Meta {
         engine: db.engine.key().to_owned(),
         version: version.to_owned(),
+        image: image.to_owned(),
         created,
         before_reset,
         note: String::new(),
@@ -234,6 +264,7 @@ pub fn prepare(
         name,
         dir,
         version: meta.version,
+        image: meta.image,
         created,
         complete: false,
         before_reset,
@@ -590,6 +621,7 @@ mod tests {
             name: "s".into(),
             dir: PathBuf::from(dir),
             version: version.into(),
+            image: String::new(),
             created: 0,
             complete: true,
             before_reset: false,
@@ -613,8 +645,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = AppPaths::new(dir.path());
         let db = Database::first(EngineId::Postgres);
-        let first = prepare(&paths, &db, &db.settings.version, false).unwrap();
-        let second = prepare(&paths, &db, &db.settings.version, false).unwrap();
+        let first = prepare(&paths, &db, &db.settings.version, "", false).unwrap();
+        let second = prepare(&paths, &db, &db.settings.version, "", false).unwrap();
         assert_ne!(first.name, second.name);
         assert!(!first.complete);
         assert_eq!(first.dir.parent().unwrap(), paths.snapshots_dir("postgres"));
@@ -653,6 +685,35 @@ mod tests {
 
         delete(first_listed).unwrap();
         assert_eq!(list(&paths, &db).len(), 1);
+    }
+
+    #[test]
+    fn snapshots_remember_the_image_variant() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        let mut db = Database::first(EngineId::Postgres);
+        db.settings.image = "postgis/postgis".into();
+        db.settings.version = "17-3.7".into();
+        let saved = prepare(&paths, &db, "17-3.7", "postgis/postgis", false).unwrap();
+        let listed = list(&paths, &db).remove(0);
+        assert_eq!(listed.image, "postgis/postgis");
+        assert_eq!(listed.variant(EngineId::Postgres).unwrap().label, "PostGIS");
+        assert!(listed.missing_variant(&db).is_none());
+
+        // Into the official image: it fits, but PostGIS is missing.
+        let mut plain = db.clone();
+        plain.settings.image.clear();
+        plain.settings.version = "17".into();
+        assert!(listed.fits(&plain));
+        assert_eq!(listed.missing_variant(&plain).unwrap().label, "PostGIS");
+
+        // The other way round nothing is missing; neither for old snapshots.
+        let official = prepare(&paths, &plain, "17", "postgres", false).unwrap();
+        let mut old = official.clone();
+        old.image.clear();
+        assert!(official.missing_variant(&db).is_none());
+        assert!(old.missing_variant(&plain).is_none());
+        assert!(saved.missing_variant(&db).is_none());
     }
 
     #[test]
@@ -732,7 +793,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = AppPaths::new(dir.path().join("data"));
         let db = Database::first(EngineId::InterBase);
-        let mut snapshot = prepare(&paths, &db, "2020", true).unwrap();
+        let mut snapshot = prepare(&paths, &db, "2020", "", true).unwrap();
         for archive in archives(db.engine) {
             std::fs::write(snapshot.dir.join(&archive), format!("data of {archive}")).unwrap();
         }
@@ -785,7 +846,7 @@ mod tests {
         std::fs::write(&not_zip, "hello").unwrap();
         assert!(import(&paths, &not_zip, &db).is_err());
 
-        let snapshot = prepare(&paths, &db, "17", false).unwrap();
+        let snapshot = prepare(&paths, &db, "17", "postgres", false).unwrap();
         // The archive was never written.
         let file = dir.path().join("broken.zip");
         assert!(matches!(
@@ -823,6 +884,7 @@ mod tests {
             name: n.to_string(),
             dir: PathBuf::new(),
             version: String::new(),
+            image: String::new(),
             created: n,
             complete: true,
             before_reset: false,

@@ -289,6 +289,7 @@ impl DbDockApp {
             return;
         }
         let old_version = crate::docker::status::data_version(&old, &self.containers);
+        let old_image = crate::docker::status::data_image(&old, &self.containers);
         let stamp = crate::snapshots::file_stamp(crate::snapshots::now());
         let dir = self.paths.dumps_dir(&id);
         if let Err(e) = std::fs::create_dir_all(&dir) {
@@ -300,7 +301,7 @@ impl DbDockApp {
         }
         let dump = dir.join(format!("upgrade-{stamp}.{extension}"));
         let snapshot = if self.config.snapshot_before_reset {
-            match crate::snapshots::prepare(&self.paths, &old, &old_version, true) {
+            match crate::snapshots::prepare(&self.paths, &old, &old_version, &old_image, true) {
                 Ok(snapshot) => Some(snapshot),
                 Err(e) => {
                     self.toasts.error(tf(

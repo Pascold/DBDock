@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Snapshots remember the image they were saved with. One of PostGIS,
+  pgvector or TimescaleDB restored into another image is marked
+  "Saved with PostGIS" and the restore asks with a warning: the database
+  starts, but the extension's functions do not work without its image.
+  Snapshots saved before keep working as they did.
+- Picking an image that has no tag of the current PostgreSQL version
+  (TimescaleDB with PostgreSQL 19) says so in Settings, with the tag set
+  instead, rather than only warning that the version changes.
+
 ## [0.4.1] - 2026-12-03
 
 ### Fixed

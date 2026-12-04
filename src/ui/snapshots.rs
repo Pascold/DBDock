@@ -238,6 +238,7 @@ fn row(
         }
         ui.label(RichText::new(details).small().weak());
     });
+    let missing = snapshot.missing_variant(db);
     ui.vertical(|ui| {
         ui.set_min_width(130.0);
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -246,7 +247,11 @@ fn row(
                 ui.colored_label(WARNING_COLOR, t("snapshots.version_unknown"))
                     .on_hover_text(t("snapshots.version_unknown_hint"));
             } else {
-                ui.label(tf("snapshots.version", &[("version", &snapshot.version)]));
+                let version = match snapshot.variant(db.engine) {
+                    Some(variant) => format!("{} {}", variant.label, snapshot.version),
+                    None => snapshot.version.clone(),
+                };
+                ui.label(tf("snapshots.version", &[("version", &version)]));
             }
         }
         if snapshot.before_reset {
@@ -259,6 +264,18 @@ fn row(
         } else if !fits {
             ui.colored_label(WARNING_COLOR, t("snapshots.other_version"))
                 .on_hover_text(t("snapshots.other_version_hint"));
+        } else if let Some(variant) = missing {
+            ui.colored_label(
+                WARNING_COLOR,
+                tf("snapshots.other_image", &[("image", &variant.label)]),
+            )
+            .on_hover_text(tf(
+                "snapshots.other_image_hint",
+                &[
+                    ("image", &variant.label),
+                    ("repository", &variant.repository),
+                ],
+            ));
         }
     });
     ui.horizontal(|ui| {
@@ -294,7 +311,16 @@ fn row(
                     Confirm::Restore => ("snapshots.confirm_restore", "snapshots.restore"),
                     Confirm::Delete => ("snapshots.confirm_delete", "snapshots.delete"),
                 };
-                ui.colored_label(WARNING_COLOR, t(question));
+                match (what, missing) {
+                    (Confirm::Restore, Some(variant)) => ui.colored_label(
+                        WARNING_COLOR,
+                        tf(
+                            "snapshots.confirm_restore_other_image",
+                            &[("image", &variant.label)],
+                        ),
+                    ),
+                    _ => ui.colored_label(WARNING_COLOR, t(question)),
+                };
                 if ui
                     .add_enabled(!busy, egui::Button::new(t(button)))
                     .clicked()

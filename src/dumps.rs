@@ -586,7 +586,7 @@ fn write_upgrade_for_manual_check() {
     config.databases[0].settings.version = "17".into();
     let new = config.databases[0].clone();
     crate::compose::write_files(&config, &ctx).unwrap();
-    let snapshot = crate::snapshots::prepare(&paths, &old, "13", true).unwrap();
+    let snapshot = crate::snapshots::prepare(&paths, &old, "13", "postgres", true).unwrap();
     let dump = paths.base().join("dumps").join("upgrade.sql");
     std::fs::create_dir_all(dump.parent().unwrap()).unwrap();
     let commands =

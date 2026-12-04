@@ -29,6 +29,9 @@ pub struct SettingsDraft {
     show_admin_password: bool,
     /// Cached result of the last port probe: (port, free).
     port_probe: Option<(u16, bool)>,
+    /// After picking an image without a tag of the current major version:
+    /// the tag picked instead and why. Shown while that tag is set.
+    image_fallback: Option<(String, String)>,
 }
 
 /// What the user decided in the settings window this frame.
@@ -62,6 +65,7 @@ impl SettingsDraft {
             show_password: false,
             show_admin_password: false,
             port_probe: None,
+            image_fallback: None,
         }
     }
 
@@ -499,6 +503,11 @@ impl SettingsDraft {
             None => t("settings.image_custom").to_owned(),
         };
         ui.label(RichText::new(note).weak().small());
+        if let Some((tag, text)) = &self.image_fallback {
+            if self.settings.version.trim() == tag {
+                ui.add(egui::Label::new(RichText::new(text).color(WARNING_COLOR)).wrap());
+            }
+        }
     }
 
     /// Switches to another image and to a tag of it, keeping the major
@@ -507,20 +516,39 @@ impl SettingsDraft {
         let engine = self.engine.engine();
         let previous = self.settings.version.trim().to_owned();
         self.settings.image = image;
+        self.image_fallback = None;
         let tags = engine.tag_suggestions(&self.settings);
         if tags.contains(&previous.as_str()) {
             return;
         }
-        let same_major = if self.engine == EngineId::Postgres {
-            let major = crate::engines::postgres::major_version(&previous);
-            tags.iter().find(|tag| {
-                major.is_some() && crate::engines::postgres::major_version(tag) == major
-            })
+        let major = if self.engine == EngineId::Postgres {
+            crate::engines::postgres::major_version(&previous)
         } else {
             None
         };
+        let same_major = tags
+            .iter()
+            .find(|tag| major.is_some() && crate::engines::postgres::major_version(tag) == major);
         if let Some(tag) = same_major.or(tags.first()) {
             self.settings.version = (*tag).to_owned();
+            // The image has no tag of this major version (TimescaleDB
+            // before it supports a new PostgreSQL): say so, not only that
+            // the version changes.
+            if let (None, Some(major)) = (same_major, major) {
+                let image = match engine.variant(&self.settings) {
+                    Some(variant) => variant.label.to_owned(),
+                    None => engine.image_repository(&self.settings),
+                };
+                let text = tf(
+                    "settings.image_no_major",
+                    &[
+                        ("image", &image as &dyn std::fmt::Display),
+                        ("major", &major),
+                        ("tag", tag),
+                    ],
+                );
+                self.image_fallback = Some(((*tag).to_owned(), text));
+            }
         }
     }
 }
