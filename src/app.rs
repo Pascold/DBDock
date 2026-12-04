@@ -1677,17 +1677,17 @@ impl eframe::App for DbDockApp {
     }
 
     /// Runs before every frame and, unlike [`Self::ui`], also while the
-    /// window is hidden in the tray: Docker results come in and tray
-    /// commands run.
+    /// window is hidden in the tray: Docker results come in, tray commands
+    /// run and the daily update check keeps its schedule.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.process_events();
         self.tray_frame(ctx);
+        self.recheck_updates(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.tray_close(&ctx);
-        self.recheck_updates(&ctx);
         self.recheck_usage(&ctx);
         self.recheck_stats(&ctx);
         self.poll_images(&ctx);

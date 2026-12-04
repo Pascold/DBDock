@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Picking an image that has no tag of the current PostgreSQL version
   (TimescaleDB with PostgreSQL 19) says so in Settings, with the tag set
   instead, rather than only warning that the version changes.
+- The daily check for a new release also runs while DBDock is hidden in
+  the tray, not only while its window is open.
 
 ## [0.4.1] - 2026-12-03
 
