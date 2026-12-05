@@ -418,6 +418,10 @@ no_data = "{name} has no data yet: create it first."
 exported = "Dump saved: {path}"
 imported = "{file} loaded into {name}"
 upgraded = "{name} runs version {version} with the data. The dump stays in {path}"
+upgrade_failed_before = "Moving the data of {name} failed ({error}) before the dump was written, so the old data was not deleted. Set version {old} again in Settings to use it."
+upgrade_failed_after = "Moving the data of {name} failed ({error}). The old data may already be deleted; it is in the dump {path}."
+upgrade_restore_snapshot = "To go back: set version {old} in Settings with \"Apply and reset data\", then restore the snapshot {snapshot} in the Snapshots window."
+upgrade_load_dump = "To get it back: fix the cause and load the dump with Import…, or set version {old} in Settings and load it there."
 
 [tray]
 show = "Show DBDock"

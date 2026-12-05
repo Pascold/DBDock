@@ -57,6 +57,17 @@ pub struct Operation {
     pub pull: Option<crate::docker::progress::PullProgress>,
     /// Replaces the usual success message (says where a dump went).
     pub done_message: Option<String>,
+    /// Where the data is if a "move data" fails, for the error message.
+    pub upgrade: Option<UpgradeNote>,
+}
+
+/// What a "move data" leaves behind: the dump of the old version and the
+/// snapshot taken before it (its folder name).
+pub struct UpgradeNote {
+    pub dump: PathBuf,
+    pub snapshot: Option<String>,
+    /// Version and image the data came from ("PostGIS 17-3.7").
+    pub old_version: String,
 }
 
 impl Operation {
@@ -560,6 +571,7 @@ impl DbDockApp {
         let remove = op.remove_after.take();
         let then = std::mem::take(&mut op.then);
         let done_message = op.done_message.take();
+        let upgrade = op.upgrade.take();
         let engines = op.engines.clone();
         let kind = op.kind;
         let names = self.db_names(&engines);
@@ -586,10 +598,14 @@ impl DbDockApp {
                         .success(tf(done_key(kind), &[("names", &names)]));
                 }
             }
-            Err(e) => self.toasts.error_with_output(
-                tf("op.failed", &[("names", &names), ("error", &last_line(&e))]),
-                id,
-            ),
+            Err(e) => {
+                let error = last_line(&e);
+                let text = match (&upgrade, engines.first()) {
+                    (Some(note), Some(db)) => self.upgrade_failed(db, note, error),
+                    _ => tf("op.failed", &[("names", &names), ("error", &error)]),
+                };
+                self.toasts.error_with_output(text, id);
+            }
         }
         // Forget old finished operations.
         let finished = self.operations.iter().filter(|o| !o.is_running()).count();
@@ -1342,6 +1358,7 @@ impl DbDockApp {
             then: Vec::new(),
             pull: None,
             done_message: None,
+            upgrade: None,
         });
         Some(id)
     }

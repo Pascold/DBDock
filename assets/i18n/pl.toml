@@ -418,6 +418,10 @@ no_data = "{name} nie ma jeszcze danych: najpierw je utwórz."
 exported = "Zrzut zapisany: {path}"
 imported = "Wczytano {file} do {name}"
 upgraded = "{name} działa w wersji {version} z danymi. Zrzut zostaje w {path}"
+upgrade_failed_before = "Przenoszenie danych {name} nie powiodło się ({error}) jeszcze przed zapisaniem zrzutu, więc stare dane nie zostały usunięte. Ustaw z powrotem wersję {old} w Ustawieniach, żeby z nich korzystać."
+upgrade_failed_after = "Przenoszenie danych {name} nie powiodło się ({error}). Stare dane mogły już zostać usunięte, ale są w zrzucie {path}."
+upgrade_restore_snapshot = "Żeby wrócić: ustaw wersję {old} w Ustawieniach przez „Zastosuj i zresetuj dane”, a potem przywróć kopię {snapshot} w oknie Kopie."
+upgrade_load_dump = "Żeby je odzyskać: usuń przyczynę błędu i wczytaj zrzut przez Importuj…, albo ustaw wersję {old} w Ustawieniach i wczytaj go tam."
 
 [tray]
 show = "Pokaż DBDock"

@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with a hint to pick the image in Settings first. Loading stopped at
   `CREATE EXTENSION`, and with "empty the database first" the data was
   already gone. Plain `.sql` and custom-format dumps are both checked.
+- A failed **Apply and move data** says where the data is instead of only
+  the error: if it failed before the dump was written, that the old data
+  is still there; otherwise the path of the dump and either the snapshot
+  saved before (with how to go back to it) or how to load the dump.
 
 ## [0.4.2] - 2026-12-04
 

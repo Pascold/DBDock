@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use egui::RichText;
 
 use super::theme::{engine_color, ERROR_COLOR, WARNING_COLOR};
-use crate::app::{Action, DbDockApp};
+use crate::app::{Action, DbDockApp, UpgradeNote};
 use crate::compose::ComposeContext;
 use crate::config::{Database, DbId};
 use crate::docker::worker::OpKind;
@@ -370,11 +370,104 @@ impl DbDockApp {
                 ("path", &dump.display()),
             ],
         );
+        let old_engine = old.engine.engine();
+        let old_version = match old_engine.variant(&old.settings) {
+            Some(variant) => format!("{} {}", variant.label, old.settings.version),
+            None => old.settings.version.clone(),
+        };
+        let note = UpgradeNote {
+            dump,
+            snapshot: snapshot.map(|s| s.name),
+            old_version,
+        };
         if let Some(op) = self.begin_op(OpKind::Upgrade, vec![id], None, Some(commands)) {
             if let Some(op) = self.operations.iter_mut().find(|o| o.id == op) {
                 op.done_message = Some(message);
+                op.upgrade = Some(note);
             }
             self.output_window = Some(op);
         }
+    }
+
+    /// The error message of a failed "move data" of `id`: whether the old
+    /// data is still there and, if not, how to get it back from the
+    /// snapshot or the dump.
+    pub(crate) fn upgrade_failed(&self, id: &str, note: &UpgradeNote, error: &str) -> String {
+        let name = self.db(id).map_or(id, |db| db.name.as_str());
+        let snapshot_complete = note.snapshot.as_deref().is_some_and(|name| {
+            self.db(id).is_some_and(|db| {
+                crate::snapshots::list(&self.paths, db)
+                    .iter()
+                    .any(|s| s.name == name && s.complete)
+            })
+        });
+        upgrade_failed_text(name, note, snapshot_complete, error)
+    }
+}
+
+/// See [`DbDockApp::upgrade_failed`]. The old data is deleted only after
+/// the dump was copied out, so without a dump it is still there.
+fn upgrade_failed_text(
+    name: &str,
+    note: &UpgradeNote,
+    snapshot_complete: bool,
+    error: &str,
+) -> String {
+    let old = note.old_version.as_str();
+    let dumped = std::fs::metadata(&note.dump).is_ok_and(|m| m.len() > 0);
+    if !dumped {
+        return tf(
+            "dumps.upgrade_failed_before",
+            &[("name", &name), ("error", &error), ("old", &old)],
+        );
+    }
+    let mut text = tf(
+        "dumps.upgrade_failed_after",
+        &[
+            ("name", &name as &dyn std::fmt::Display),
+            ("error", &error),
+            ("path", &note.dump.display()),
+        ],
+    );
+    text.push(' ');
+    text.push_str(
+        &match note.snapshot.as_deref().filter(|_| snapshot_complete) {
+            Some(snapshot) => tf(
+                "dumps.upgrade_restore_snapshot",
+                &[("old", &old), ("snapshot", &snapshot)],
+            ),
+            None => tf("dumps.upgrade_load_dump", &[("old", &old)]),
+        },
+    );
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_moves_say_where_the_data_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let dump = dir.path().join("upgrade.sql");
+        let note = UpgradeNote {
+            dump: dump.clone(),
+            snapshot: Some("2026-12-05_10-00-00".into()),
+            old_version: "PostGIS 17-3.7".into(),
+        };
+        // Failed before the dump: the old data is still there.
+        let before = upgrade_failed_text("Shop", &note, true, "no space left");
+        assert!(before.contains("Shop") && before.contains("no space left"));
+        assert!(before.contains("PostGIS 17-3.7"));
+        assert!(!before.contains("upgrade.sql"));
+
+        std::fs::write(&dump, "-- dump").unwrap();
+        let with_snapshot = upgrade_failed_text("Shop", &note, true, "boom");
+        assert!(with_snapshot.contains(&dump.display().to_string()));
+        assert!(with_snapshot.contains("2026-12-05_10-00-00"));
+        let without = upgrade_failed_text("Shop", &note, false, "boom");
+        assert!(!without.contains("2026-12-05_10-00-00"));
+        assert!(without.contains("PostGIS 17-3.7"));
+        assert_ne!(with_snapshot, without);
     }
 }
