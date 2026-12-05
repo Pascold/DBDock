@@ -111,6 +111,10 @@ impl SettingsDraft {
         // file that any version reads.
         let version_changed = id != EngineId::Sqlite
             && !engine.data_compatible(&self.original.version, &self.settings.version);
+        // Leaving PostGIS (or another variant with an extension) for an
+        // image without it: the dump creates the extension, so moving the
+        // data would fail after the old data is gone.
+        let lost = engine.lost_variant(&self.original, &self.settings);
 
         let mut outcome = SettingsOutcome::Open;
         let mut open = true;
@@ -212,6 +216,21 @@ impl SettingsDraft {
                             ui.add_space(4.0);
                             ui.colored_label(WARNING_COLOR, t("settings.version_warning"));
                         }
+                        if let Some(variant) = lost.filter(|_| status.is_created()) {
+                            ui.add_space(4.0);
+                            let key = if version_changed {
+                                "settings.variant_lost_move"
+                            } else {
+                                "settings.variant_lost"
+                            };
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(tf(key, &[("image", &variant.label)]))
+                                        .color(WARNING_COLOR),
+                                )
+                                .wrap(),
+                            );
+                        }
                         ui.label(RichText::new(t("settings.plain_text")).weak().small());
                     });
 
@@ -234,10 +253,17 @@ impl SettingsDraft {
                                 && crate::dumps::dump_extension(id).is_some()
                                 && ui
                                     .add_enabled(
-                                        can_save,
+                                        can_save && lost.is_none(),
                                         egui::Button::new(t("settings.apply_upgrade")),
                                     )
                                     .on_hover_text(t("settings.apply_upgrade_hint"))
+                                    .on_disabled_hover_text(match lost {
+                                        Some(variant) => tf(
+                                            "settings.apply_upgrade_lost",
+                                            &[("image", &variant.label)],
+                                        ),
+                                        None => t("settings.apply_upgrade_hint").to_owned(),
+                                    })
                                     .clicked()
                             {
                                 outcome = SettingsOutcome::SaveAndUpgrade;

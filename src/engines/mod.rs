@@ -214,6 +214,15 @@ pub trait Engine: Sync {
         self.variants().iter().find(|v| v.repository == repository)
     }
 
+    /// The variant of `from` whose extension the data has but the image of
+    /// `to` lacks: its functions fail there, and a dump of the data (which
+    /// creates the extension) cannot be read into it.
+    fn lost_variant(&self, from: &EngineSettings, to: &EngineSettings) -> Option<&'static Variant> {
+        let variant = self.variant(from)?;
+        (!variant.init_sql.is_empty() && self.image_repository(to) != variant.repository)
+            .then_some(variant)
+    }
+
     /// Tags suggested for the image `settings` use.
     fn tag_suggestions(&self, settings: &EngineSettings) -> &'static [&'static str] {
         match self.variant(settings) {

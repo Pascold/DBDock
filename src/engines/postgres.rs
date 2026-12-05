@@ -289,6 +289,33 @@ mod tests {
     }
 
     #[test]
+    fn leaving_a_variant_loses_its_extension() {
+        let official = Postgres.default_settings();
+        let mut postgis = official.clone();
+        postgis.image = "postgis/postgis".into();
+        postgis.version = "17-3.7".into();
+        let mut vector = official.clone();
+        vector.image = "pgvector/pgvector".into();
+        let mut custom = official.clone();
+        custom.image = "example/postgres".into();
+
+        assert_eq!(
+            Postgres.lost_variant(&postgis, &official).unwrap().label,
+            "PostGIS"
+        );
+        assert_eq!(
+            Postgres.lost_variant(&postgis, &vector).unwrap().label,
+            "PostGIS"
+        );
+        let mut newer = postgis.clone();
+        newer.version = "18-3.7".into();
+        assert!(Postgres.lost_variant(&postgis, &newer).is_none());
+        // Into a variant, or between images without extensions: nothing lost.
+        assert!(Postgres.lost_variant(&official, &postgis).is_none());
+        assert!(Postgres.lost_variant(&custom, &official).is_none());
+    }
+
+    #[test]
     fn server_settings_become_arguments_and_environment() {
         let mut s = Postgres.default_settings();
         assert!(Postgres.server_args(&s).is_empty());

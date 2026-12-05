@@ -559,7 +559,10 @@ pub fn upgrade_commands(
 
 /// Writes the compose files and the upgrade commands of a PostgreSQL 13 to
 /// 17 move into `DBDOCK_UPGRADE_DIR`, one JSON array per line, for running
-/// them by hand against a test project.
+/// them by hand against a test project. `DBDOCK_UPGRADE_IMAGE`,
+/// `DBDOCK_UPGRADE_FROM` and `DBDOCK_UPGRADE_TO` pick another image and
+/// versions (`postgis/postgis`, `17-3.7`, `18-3.7`), `DBDOCK_UPGRADE_TO_IMAGE`
+/// another image for the new version (empty for the official one).
 #[cfg(test)]
 #[test]
 #[ignore = "writes files for a manual Docker check"]
@@ -567,6 +570,12 @@ fn write_upgrade_for_manual_check() {
     let Some(dir) = std::env::var_os("DBDOCK_UPGRADE_DIR") else {
         return;
     };
+    let env = |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.into());
+    let (image, from, to) = (
+        env("DBDOCK_UPGRADE_IMAGE", ""),
+        env("DBDOCK_UPGRADE_FROM", "13"),
+        env("DBDOCK_UPGRADE_TO", "17"),
+    );
     let paths = AppPaths::new(dir);
     let ctx = crate::compose::ComposeContext {
         paths: &paths,
@@ -578,15 +587,19 @@ fn write_upgrade_for_manual_check() {
         .retain(|db| db.engine == EngineId::Postgres);
     let db = &mut config.databases[0];
     db.settings.port = 15432;
-    db.settings.version = "13".into();
+    db.settings.image = image.clone();
+    db.settings.version = from.clone();
     let old = db.clone();
     let previous = paths.base().join("docker-compose.previous.yml");
     crate::compose::write_files(&config, &ctx).unwrap();
     std::fs::rename(paths.compose_file(), &previous).unwrap();
-    config.databases[0].settings.version = "17".into();
+    config.databases[0].settings.version = to;
+    if let Ok(image) = std::env::var("DBDOCK_UPGRADE_TO_IMAGE") {
+        config.databases[0].settings.image = image;
+    }
     let new = config.databases[0].clone();
     crate::compose::write_files(&config, &ctx).unwrap();
-    let snapshot = crate::snapshots::prepare(&paths, &old, "13", "postgres", true).unwrap();
+    let snapshot = crate::snapshots::prepare(&paths, &old, &from, &image, true).unwrap();
     let dump = paths.base().join("dumps").join("upgrade.sql");
     std::fs::create_dir_all(dump.parent().unwrap()).unwrap();
     let commands =

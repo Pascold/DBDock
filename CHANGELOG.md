@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Settings no longer offer **Apply and move data** from PostGIS, pgvector
+  or TimescaleDB to an image without that extension (PostGIS 17 to the
+  official PostgreSQL 18, for example). The dump creates the extension, so
+  loading it failed after the old data had been deleted, leaving an empty
+  database. Settings now say why, and warn too when only the image changes:
+  the database starts, but the extension's functions do not work.
+
 ## [0.4.2] - 2026-12-04
 
 ### Fixed
