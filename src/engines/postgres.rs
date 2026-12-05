@@ -65,18 +65,29 @@ impl Engine for Postgres {
                 label: "PostGIS",
                 tags: &["19-3.7", "18-3.7", "17-3.7", "16-3.7", "15-3.7", "14-3.7"],
                 init_sql: "CREATE EXTENSION IF NOT EXISTS postgis;\n",
+                extensions: &[
+                    "postgis",
+                    "postgis_raster",
+                    "postgis_topology",
+                    "postgis_sfcgal",
+                    "postgis_tiger_geocoder",
+                    "address_standardizer",
+                    "address_standardizer_data_us",
+                ],
             },
             Variant {
                 repository: "pgvector/pgvector",
                 label: "pgvector",
                 tags: &["pg19", "pg18", "pg17", "pg16", "pg15", "pg14"],
                 init_sql: "CREATE EXTENSION IF NOT EXISTS vector;\n",
+                extensions: &["vector"],
             },
             Variant {
                 repository: "timescale/timescaledb",
                 label: "TimescaleDB",
                 tags: &["latest-pg18", "latest-pg17", "latest-pg16", "latest-pg15"],
                 init_sql: "CREATE EXTENSION IF NOT EXISTS timescaledb;\n",
+                extensions: &["timescaledb", "timescaledb_toolkit"],
             },
         ]
     }

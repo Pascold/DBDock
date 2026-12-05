@@ -69,6 +69,7 @@ impl Engine for MySql {
             label: "Percona Server",
             tags: &["8.4", "8.0"],
             init_sql: "",
+            extensions: &[],
         }]
     }
 

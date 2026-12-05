@@ -24,6 +24,9 @@ pub struct ImportWindow {
     pub db: Option<DbId>,
     /// Empty the database first.
     pub clean: bool,
+    /// Extensions a PostgreSQL dump creates, read once when the window
+    /// opens.
+    pub extensions: Vec<String>,
 }
 
 pub(crate) use crate::dumps::up_command;
@@ -102,10 +105,16 @@ impl DbDockApp {
                 .find(|db| fits(db))
                 .map(|db| db.id.clone())
         });
+        let extensions = if dumps::accepts(EngineId::Postgres, &file) {
+            dumps::dump_extensions(&file)
+        } else {
+            Vec::new()
+        };
         self.import_window = Some(ImportWindow {
             file,
             db,
             clean: false,
+            extensions,
         });
     }
 
@@ -231,6 +240,27 @@ impl DbDockApp {
                     ui.colored_label(ERROR_COLOR, t("dumps.clean_warning"));
                 }
             }
+            // A dump of PostGIS data into the official image stops at
+            // CREATE EXTENSION, after "clean first" emptied the database.
+            let missing = (selected.engine == EngineId::Postgres)
+                .then(|| dumps::missing_variant(selected, &window.extensions))
+                .flatten();
+            if let Some(variant) = missing {
+                ui.add_space(4.0);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(tf(
+                            "dumps.needs_image",
+                            &[
+                                ("image", &variant.label),
+                                ("repository", &variant.repository),
+                            ],
+                        ))
+                        .color(ERROR_COLOR),
+                    )
+                    .wrap(),
+                );
+            }
             ui.add_space(4.0);
             ui.add(egui::Label::new(RichText::new(t("dumps.import_note")).weak().small()).wrap());
             ui.add(egui::Label::new(RichText::new(t("dumps.unsupported")).weak().small()).wrap());
@@ -238,7 +268,10 @@ impl DbDockApp {
             ui.horizontal(|ui| {
                 let busy = busy_ids.contains(&selected.id);
                 if ui
-                    .add_enabled(!busy, egui::Button::new(t("dumps.import")))
+                    .add_enabled(
+                        !busy && missing.is_none(),
+                        egui::Button::new(t("dumps.import")),
+                    )
                     .clicked()
                 {
                     let clean =

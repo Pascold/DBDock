@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   loading it failed after the old data had been deleted, leaving an empty
   database. Settings now say why, and warn too when only the image changes:
   the database starts, but the extension's functions do not work.
+- **Import** of a PostgreSQL dump that creates the PostGIS, pgvector or
+  TimescaleDB extension into a database without that image is blocked,
+  with a hint to pick the image in Settings first. Loading stopped at
+  `CREATE EXTENSION`, and with "empty the database first" the data was
+  already gone. Plain `.sql` and custom-format dumps are both checked.
 
 ## [0.4.2] - 2026-12-04
 

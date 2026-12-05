@@ -79,6 +79,66 @@ pub fn replaces_everything(engine: EngineId, file: &Path) -> bool {
     )
 }
 
+/// Bytes read from the start of a dump to find its extensions: they are
+/// created before any table, in plain and in custom-format dumps.
+const EXTENSIONS_SCAN: u64 = 8 * 1024 * 1024;
+
+/// Extensions a PostgreSQL dump creates (`CREATE EXTENSION [IF NOT EXISTS]
+/// name`), lower-case, from the start of `file`.
+pub fn dump_extensions(file: &Path) -> Vec<String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let Ok(f) = std::fs::File::open(file) else {
+        return Vec::new();
+    };
+    if f.take(EXTENSIONS_SCAN).read_to_end(&mut bytes).is_err() {
+        return Vec::new();
+    }
+    extensions_in(&String::from_utf8_lossy(&bytes))
+}
+
+fn extensions_in(text: &str) -> Vec<String> {
+    const CREATE: &str = "CREATE EXTENSION ";
+    let mut found: Vec<String> = Vec::new();
+    for (start, _) in text.match_indices(CREATE) {
+        let rest = &text[start + CREATE.len()..];
+        let rest = rest.strip_prefix("IF NOT EXISTS ").unwrap_or(rest);
+        let name: String = match rest.strip_prefix('"') {
+            Some(quoted) => quoted.chars().take_while(|&c| c != '"').collect(),
+            None => rest
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                .collect(),
+        };
+        let name = name.to_ascii_lowercase();
+        if !name.is_empty() && !found.contains(&name) {
+            found.push(name);
+        }
+    }
+    found
+}
+
+/// The image variant one of `extensions` needs, if `db` uses another image:
+/// the dump would fail at `CREATE EXTENSION`. An image typed in by the user
+/// may have any extension, so it is never blocked.
+pub fn missing_variant(
+    db: &Database,
+    extensions: &[String],
+) -> Option<&'static crate::engines::Variant> {
+    let engine = db.engine.engine();
+    let custom = !db.settings.image.trim().is_empty() && engine.variant(&db.settings).is_none();
+    if custom {
+        return None;
+    }
+    let current = engine.image_repository(&db.settings);
+    engine.variants().iter().find(|variant| {
+        variant.repository != current
+            && extensions
+                .iter()
+                .any(|e| variant.extensions.contains(&e.as_str()))
+    })
+}
+
 /// Shell lines that repeat `check` until it succeeds (the server answers).
 fn wait_for(check: &str) -> String {
     format!(
@@ -366,6 +426,34 @@ mod tests {
 
     fn joined(commands: &[Vec<String>]) -> Vec<String> {
         commands.iter().map(|c| c.join(" ")).collect()
+    }
+
+    #[test]
+    fn dumps_need_the_image_of_their_extensions() {
+        let text = "-- Name: postgis; Type: EXTENSION\n\
+            CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public;\n\
+            CREATE EXTENSION \"uuid-ossp\";\nCREATE EXTENSION pg_trgm;\n\
+            CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public;\n";
+        let extensions = extensions_in(text);
+        assert_eq!(extensions, ["postgis", "uuid-ossp", "pg_trgm"]);
+
+        let mut db = Database::first(EngineId::Postgres);
+        assert_eq!(missing_variant(&db, &extensions).unwrap().label, "PostGIS");
+        db.settings.image = "pgvector/pgvector".into();
+        assert_eq!(missing_variant(&db, &extensions).unwrap().label, "PostGIS");
+        db.settings.image = "postgis/postgis".into();
+        assert!(missing_variant(&db, &extensions).is_none());
+        // Extensions of the official image, and images typed in, pass.
+        db.settings.image.clear();
+        assert!(missing_variant(&db, &extensions_in("CREATE EXTENSION pg_trgm;")).is_none());
+        db.settings.image = "example/postgres".into();
+        assert!(missing_variant(&db, &extensions).is_none());
+        // Read from a file.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("x.sql");
+        std::fs::write(&file, text).unwrap();
+        assert_eq!(dump_extensions(&file).len(), 3);
+        assert!(dump_extensions(&dir.path().join("none.sql")).is_empty());
     }
 
     #[test]

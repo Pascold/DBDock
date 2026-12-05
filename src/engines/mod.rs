@@ -140,6 +140,9 @@ pub struct Variant {
     /// extension: DBDock mounts its own init folder over the image's, so
     /// the image's own init scripts do not run.
     pub init_sql: &'static str,
+    /// Extensions only this image has; a dump that creates one of them
+    /// needs it.
+    pub extensions: &'static [&'static str],
 }
 
 /// Time zones offered as suggestions.
