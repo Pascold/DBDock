@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Updated dependencies: egui and eframe 0.38, tray-icon 0.28, ureq 3.6,
+  auto-launch 0.6.1 and ksni 0.3.9.
+
 ## [0.4.3] - 2026-12-05
 
 ### Fixed
