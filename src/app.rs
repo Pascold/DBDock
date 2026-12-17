@@ -1176,27 +1176,32 @@ impl DbDockApp {
         }
     }
 
-    /// Copies the generated compose file to the Downloads folder so it can be
-    /// used without DBDock.
+    /// Copies the generated compose file to a place the user picks (the
+    /// Downloads folder by default) so it can be used without DBDock.
     fn export_compose(&mut self) {
         let Some(file) = self.write_compose() else {
             return;
         };
-        let target_dir = directories::UserDirs::new()
+        let mut dialog = rfd::FileDialog::new()
+            .set_title(t("top.export_compose_title"))
+            .set_file_name("dbdock-docker-compose.yml")
+            .add_filter("YAML", &["yml", "yaml"]);
+        if let Some(dir) = directories::UserDirs::new()
             .and_then(|d| d.download_dir().map(std::path::Path::to_path_buf))
-            .unwrap_or_else(|| self.paths.base().to_path_buf());
-        let target = target_dir.join("dbdock-docker-compose.yml");
+        {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(target) = dialog.save_file() else {
+            return;
+        };
         match std::fs::copy(&file, &target) {
-            Ok(_) => {
-                self.toasts.success(tf(
-                    "app.exported",
-                    &[
-                        ("path", &target.display()),
-                        ("seeds", &self.paths.seed_dir().display()),
-                    ],
-                ));
-                self.open_folder(&target_dir);
-            }
+            Ok(_) => self.toasts.success(tf(
+                "app.exported",
+                &[
+                    ("path", &target.display()),
+                    ("seeds", &self.paths.seed_dir().display()),
+                ],
+            )),
             Err(e) => self.toasts.error(tf(
                 "app.export_failed",
                 &[("path", &target.display()), ("error", &e)],

@@ -219,9 +219,9 @@ Zmienna środowiskowa `DBDOCK_HOME` pozwala użyć innego folderu.
 
 ### Plik compose bez DBDock
 
-**Eksportuj compose** zapisuje `dbdock-docker-compose.yml` w folderze Pobrane.
-Plik odwołuje się do skryptów seed w folderze danych, więc zostaw folder
-danych DBDock na miejscu i uruchom:
+**Eksportuj compose** zapisuje `dbdock-docker-compose.yml` tam, gdzie wskażesz
+(domyślnie w folderze Pobrane). Plik odwołuje się do skryptów seed
+w folderze danych, więc zostaw folder danych DBDock na miejscu i uruchom:
 
 ```sh
 docker compose -f dbdock-docker-compose.yml up -d

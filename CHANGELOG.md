@@ -7,7 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- When a database's port is taken by another database or program,
+  Settings offer **Use 5434** (the next free port) next to the field.
+
 ### Changed
+
+- **Export compose…** asks where to save the file (the Downloads folder by
+  default) instead of always writing it there.
 
 - Updated dependencies: egui and eframe 0.38, tray-icon 0.28, ureq 3.6,
   auto-launch 0.6.1 and ksni 0.3.9.

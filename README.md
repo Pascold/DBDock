@@ -213,9 +213,9 @@ Set the environment variable `DBDOCK_HOME` to use another folder.
 
 ### Using the compose file without DBDock
 
-**Export compose** saves `dbdock-docker-compose.yml` to your Downloads
-folder. It refers to the seed scripts in the data folder, so keep DBDock's
-data folder in place, then run:
+**Export compose** saves `dbdock-docker-compose.yml` where you choose (the
+Downloads folder by default). It refers to the seed scripts in the data
+folder, so keep DBDock's data folder in place, then run:
 
 ```sh
 docker compose -f dbdock-docker-compose.yml up -d

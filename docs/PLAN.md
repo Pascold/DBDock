@@ -105,8 +105,8 @@ tests/compose_config.rs   `docker compose config -q` (ignored without Docker)
    (`docker compose rm -s -f -v` + `docker volume rm dbdock_<engine>-data`);
    for SQLite it deletes the database file. The InterBase license volume is
    kept.
-10. **Export compose** copies the file to the Downloads folder without a
-    save dialog (dump and setup export do show one, through `rfd`).
+10. **Export compose** asks where to save the file through an `rfd` save
+    dialog, starting in the Downloads folder.
 11. **No emoji glyphs in the UI.** egui ships emoji fonts only behind an
     extra feature; status lights are drawn instead, keeping the binary small.
 12. **Edition 2021** as specified, with `rust-version = "1.95"` (required by
