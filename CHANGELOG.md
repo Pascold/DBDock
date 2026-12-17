@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-17
+
 ### Added
 
 - When a database's port is taken by another database or program,
@@ -16,7 +18,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Export compose…** asks where to save the file (the Downloads folder by
   default) instead of always writing it there.
-
 - Updated dependencies: egui and eframe 0.38, tray-icon 0.28, ureq 3.6,
   auto-launch 0.6.1 and ksni 0.3.9.
 
@@ -402,7 +403,8 @@ old versions, and clearer InterBase license handling.
 - Release builds for Windows x86_64, Linux x86_64 and macOS (x86_64, aarch64)
   with SHA-256 checksums.
 
-[Unreleased]: https://github.com/Pascold/DBDock/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/Pascold/DBDock/compare/v0.4.4...HEAD
+[0.4.4]: https://github.com/Pascold/DBDock/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/Pascold/DBDock/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/Pascold/DBDock/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/Pascold/DBDock/compare/v0.4.0...v0.4.1
