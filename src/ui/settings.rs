@@ -29,6 +29,8 @@ pub struct SettingsDraft {
     show_admin_password: bool,
     /// Cached result of the last port probe: (port, free).
     port_probe: Option<(u16, bool)>,
+    /// Cached free port offered when the port is taken: (port, offer).
+    port_offer: Option<(u16, Option<u16>)>,
     /// After picking an image without a tag of the current major version:
     /// the tag picked instead and why. Shown while that tag is set.
     image_fallback: Option<(String, String)>,
@@ -65,6 +67,7 @@ impl SettingsDraft {
             show_password: false,
             show_admin_password: false,
             port_probe: None,
+            port_offer: None,
             image_fallback: None,
         }
     }
@@ -86,6 +89,22 @@ impl SettingsDraft {
         }
     }
 
+    /// While the port is taken by another database or program, finds the
+    /// next free one to offer (probed once per typed port, not every frame).
+    fn update_port_offer(&mut self, config: &AppConfig, issues: &[Issue]) {
+        let taken = issues.iter().any(|i| {
+            i.field == Field::Port
+                && matches!(i.problem, Problem::PortConflict(_) | Problem::PortInUse)
+        });
+        let port = self.settings.port;
+        if !taken {
+            self.port_offer = None;
+        } else if self.port_offer.map(|(p, _)| p) != Some(port) {
+            let offer = validate::free_port(config, &self.db, port, validate::is_port_free);
+            self.port_offer = Some((port, offer));
+        }
+    }
+
     /// Draws the window. `status` is the current engine status.
     pub fn show(
         &mut self,
@@ -101,6 +120,7 @@ impl SettingsDraft {
             .cloned()
             .unwrap_or_else(|| Database::new(id, self.db.clone(), self.name.clone()));
         let issues = validate::validate_engine(config, &db, &self.settings, |_| free);
+        self.update_port_offer(config, &issues);
         let has_errors = issues.iter().any(|i| i.severity() == Severity::Error);
         let name_changed =
             self.name.trim() != self.original_name || self.group.trim() != self.original_group;
@@ -357,11 +377,24 @@ impl SettingsDraft {
                     );
                 }
                 Field::Port => {
-                    let response =
-                        ui.add(egui::TextEdit::singleline(&mut self.port_text).desired_width(80.0));
-                    if response.changed() {
-                        self.settings.port = self.port_text.trim().parse().unwrap_or(0);
-                    }
+                    ui.horizontal(|ui| {
+                        let response = ui.add(
+                            egui::TextEdit::singleline(&mut self.port_text).desired_width(80.0),
+                        );
+                        if response.changed() {
+                            self.settings.port = self.port_text.trim().parse().unwrap_or(0);
+                        }
+                        if let Some((_, Some(offer))) = self.port_offer {
+                            if ui
+                                .button(tf("settings.use_port", &[("port", &offer)]))
+                                .on_hover_text(t("settings.use_port_hint"))
+                                .clicked()
+                            {
+                                self.settings.port = offer;
+                                self.port_text = offer.to_string();
+                            }
+                        }
+                    });
                 }
                 Field::Database => {
                     ui.add(

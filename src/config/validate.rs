@@ -216,6 +216,27 @@ pub fn port_conflict(config: &AppConfig, id: &str, settings: &EngineSettings) ->
         .next()
 }
 
+/// The first port above `from` that no other database of `config` uses
+/// (enabled or not, so switching one on later does not clash) and that
+/// `port_free` reports free. Only the next 100 ports are tried, so a busy
+/// range does not probe the whole port space.
+pub fn free_port(
+    config: &AppConfig,
+    id: &str,
+    from: u16,
+    port_free: impl Fn(u16) -> bool,
+) -> Option<u16> {
+    let used: Vec<u16> = config
+        .databases
+        .iter()
+        .filter(|other| other.id != id && other.engine.engine().uses(Field::Port))
+        .map(|other| other.settings.port)
+        .collect();
+    (from.checked_add(1)?..=u16::MAX)
+        .take(100)
+        .find(|port| !used.contains(port) && port_free(*port))
+}
+
 /// SQL Server password policy: at least 8 characters from at least three of
 /// the four categories upper case, lower case, digits and symbols.
 pub fn mssql_password_ok(password: &str) -> bool {
@@ -441,6 +462,26 @@ mod tests {
             check(&config, EngineId::Firebird)[0].problem,
             Problem::PortConflict(EngineId::InterBase.display_name().into())
         );
+    }
+
+    #[test]
+    fn free_port_skips_ports_of_other_databases_and_busy_ones() {
+        let mut config = AppConfig::default();
+        let second = config.new_database(EngineId::Postgres);
+        assert_eq!(second.settings.port, 5433);
+        config.databases.push(second);
+
+        assert_eq!(free_port(&config, "postgres", 5432, |_| true), Some(5434));
+        assert_eq!(
+            free_port(&config, "postgres", 5432, |p| p != 5434),
+            Some(5435)
+        );
+        // Its own port does not count as used.
+        assert_eq!(free_port(&config, "postgres-2", 5432, |_| true), Some(5433));
+        // InterBase (3051) is disabled by default but still keeps its port.
+        assert_eq!(free_port(&config, "firebird", 3050, |_| true), Some(3052));
+        assert_eq!(free_port(&config, "postgres", 5432, |_| false), None);
+        assert_eq!(free_port(&config, "postgres", u16::MAX, |_| true), None);
     }
 
     #[test]
