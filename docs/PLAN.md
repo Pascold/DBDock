@@ -48,7 +48,7 @@ tests/compose_config.rs   `docker compose config -q` (ignored without Docker)
 
 | Crate | Version | Purpose |
 |---|---|---|
-| eframe / egui | 0.37 | UI (MSRV 1.95 comes from here) |
+| eframe / egui | 0.38 | UI (MSRV 1.95 comes from here) |
 | serde | 1 | (de)serialization |
 | toml | 1 | `config.toml` and translation files |
 | serde_json | 1 | `docker compose ps --format json` |
@@ -57,6 +57,12 @@ tests/compose_config.rs   `docker compose config -q` (ignored without Docker)
 | arboard | 3 (no default features) | clipboard (text only) |
 | open | 5 | open folders and links |
 | sys-locale | 0.3 | default UI language |
+| rfd | 0.18 | native open and save dialogs |
+| ureq (rustls) | 3 | update check against GitHub releases |
+| zip | 9 | snapshot archives |
+| auto-launch | 0.6 | start with the system |
+| tray-icon (Windows, macOS) | 0.28 | tray icon |
+| ksni (Linux) | 0.3 | tray icon over the StatusNotifierItem D-Bus protocol |
 | winresource (build) | 0.1 | embed the icon into the `.exe` |
 | insta, tempfile (dev) | 1, 3 | compose snapshots, temporary directories |
 
@@ -99,12 +105,12 @@ tests/compose_config.rs   `docker compose config -q` (ignored without Docker)
    (`docker compose rm -s -f -v` + `docker volume rm dbdock_<engine>-data`);
    for SQLite it deletes the database file. The InterBase license volume is
    kept.
-10. **Export compose** copies the file to the Downloads folder instead of
-    showing a save dialog, which would need another native dependency.
-11. **No emoji glyphs in the UI.** egui 0.37 ships emoji fonts only behind an
+10. **Export compose** copies the file to the Downloads folder without a
+    save dialog (dump and setup export do show one, through `rfd`).
+11. **No emoji glyphs in the UI.** egui ships emoji fonts only behind an
     extra feature; status lights are drawn instead, keeping the binary small.
 12. **Edition 2021** as specified, with `rust-version = "1.95"` (required by
-    egui 0.37).
+    egui 0.38).
 
 ## Docker integration
 
