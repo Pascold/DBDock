@@ -321,8 +321,17 @@ pub fn is_identifier(s: &str) -> bool {
         && s.len() <= 63
 }
 
+/// A plain file name that works on every system: no names Windows reserves
+/// for devices (`nul`, `con.db`) and no dot at the end, which it drops.
 fn is_valid_file_name(s: &str) -> bool {
-    !s.starts_with('.')
+    let stem = s.split('.').next().unwrap_or_default().to_ascii_lowercase();
+    let device = matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
+        || (stem.len() == 4
+            && (stem.starts_with("com") || stem.starts_with("lpt"))
+            && stem.ends_with(|c: char| c.is_ascii_digit()));
+    !device
+        && !s.starts_with('.')
+        && !s.ends_with('.')
         && s.len() <= 100
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
@@ -396,6 +405,25 @@ pub fn is_port_free(port: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sqlite_file_names_windows_reserves_are_rejected() {
+        for bad in [
+            "nul",
+            "CON",
+            "com1.db",
+            "aux.sqlite",
+            "test.",
+            ".x",
+            "a/b",
+            "a b",
+        ] {
+            assert!(!is_valid_file_name(bad), "{bad}");
+        }
+        for good in ["test.db", "null.db", "com10.db", "-x.db", "console"] {
+            assert!(is_valid_file_name(good), "{good}");
+        }
+    }
 
     fn check(config: &AppConfig, id: EngineId) -> Vec<Issue> {
         let db = config.first(id).unwrap();
