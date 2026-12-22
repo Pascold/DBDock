@@ -230,11 +230,12 @@ pub fn ports(s: &EngineSettings, container: u16) -> Yaml {
     Yaml::strings([format!("{ip}:{}:{container}", s.port)])
 }
 
-/// Long-syntax bind mount (safe for Windows paths with drive letters).
+/// Long-syntax bind mount (safe for Windows paths with drive letters; `$` in
+/// a folder name is escaped like in values).
 pub fn bind(source: &Path, target: &str, read_only: bool) -> Yaml {
     Yaml::map()
         .with("type", "bind")
-        .with("source", source.to_string_lossy().into_owned())
+        .with("source", escape(&source.to_string_lossy()))
         .with("target", target)
         .with("read_only", read_only)
 }
@@ -285,6 +286,20 @@ mod tests {
 
     fn settings(config: &mut AppConfig, id: EngineId) -> &mut EngineSettings {
         config.engine_mut(id)
+    }
+
+    #[test]
+    fn a_dollar_in_the_data_folder_is_not_a_compose_variable() {
+        let paths = AppPaths::new("/home/a$b/${HOME}");
+        let ctx = ComposeContext {
+            paths: &paths,
+            owner: None,
+        };
+        let text = generate(&AppConfig::default(), &ctx);
+        assert!(text.contains("/home/a$$b/$${HOME}"));
+        for line in text.lines().filter(|l| l.contains("source:")) {
+            assert!(!line.replace("$$", "").contains('$'), "{line}");
+        }
     }
 
     #[test]
