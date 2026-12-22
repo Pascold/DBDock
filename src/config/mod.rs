@@ -411,8 +411,8 @@ impl AppConfig {
 
         let mut merged = toml::Table::try_from(AppConfig::default())?;
         merged.remove("databases");
-        merge_known(&mut merged, table);
         merged.insert("databases".into(), toml::Value::Array(Vec::new()));
+        merge_valid::<AppConfig>(&mut merged, table);
         let mut config: AppConfig = merged.try_into()?;
         config.databases = parse_databases(databases);
         Ok(config)
@@ -514,7 +514,7 @@ pub(crate) fn parse_databases(value: Option<toml::Value>) -> Vec<Database> {
                 _ => None,
             })
             .collect();
-        merge_known(&mut table, entry);
+        merge_valid::<Database>(&mut table, entry);
         for (key, value) in optional {
             // Parameters keep their lines; the others are single words.
             let value = if key == "parameters" {
@@ -649,6 +649,19 @@ fn merge_known(base: &mut toml::Table, overlay: toml::Table) {
     }
 }
 
+/// [`merge_known`] one key at a time, leaving out values `T` does not accept
+/// (a port of 70000, an unknown theme): one bad value typed into the file
+/// must not cost the other settings.
+fn merge_valid<T: serde::de::DeserializeOwned>(base: &mut toml::Table, overlay: toml::Table) {
+    for (key, value) in overlay {
+        let mut merged = base.clone();
+        merge_known(&mut merged, toml::Table::from_iter([(key, value)]));
+        if merged.clone().try_into::<T>().is_ok() {
+            *base = merged;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -770,6 +783,32 @@ mod tests {
 
         let text = config.to_toml().unwrap();
         assert_eq!(AppConfig::from_toml(&text).unwrap(), config);
+    }
+
+    #[test]
+    fn a_value_out_of_range_does_not_drop_the_database() {
+        let text = r#"
+            config_version = 2
+            theme = "purple"
+            language = "xx"
+            check_updates = false
+            [[databases]]
+            id = "postgres-7"
+            engine = "postgres"
+            name = "Shop"
+            port = 70000
+            password = "secret"
+            memory_mb = -1
+        "#;
+        let config = AppConfig::from_toml(text).unwrap();
+        // The other settings of the file stay.
+        assert!(!config.check_updates);
+        assert_eq!(config.theme, AppConfig::default().theme);
+        assert_eq!(config.language, None);
+        let db = config.database("postgres-7").expect("kept");
+        assert_eq!(db.name, "Shop");
+        assert_eq!(db.settings.password, "secret");
+        assert_eq!((db.settings.port, db.settings.memory_mb), (5432, 0));
     }
 
     #[test]
