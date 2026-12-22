@@ -38,11 +38,19 @@ fn window(dir: &Path) -> Harness<'static, DbDockApp> {
     harness
 }
 
+/// Its operations never finish by themselves: their threads stop at the first
+/// message, so a test decides when and how they end (see [`finish`]).
+fn silent_docker() -> Docker {
+    Docker::new(|| loop {
+        std::thread::park();
+    })
+}
+
 /// As if Docker had answered the check.
 fn ready(harness: &mut Harness<'static, DbDockApp>) {
     let app = harness.state_mut();
     // Drops the check that runs in the background, and its answer.
-    app.docker = Docker::new(|| {});
+    app.docker = silent_docker();
     app.docker_check = Some(DockerCheck::Ready {
         server_version: "1".into(),
         compose_version: "2".into(),
@@ -64,7 +72,6 @@ fn click(harness: &mut Harness<'static, DbDockApp>, label: &str) {
 /// The answer of Docker to the newest operation.
 fn finish(harness: &mut Harness<'static, DbDockApp>, result: Result<(), String>) {
     let app = harness.state_mut();
-    app.docker = Docker::new(|| {});
     let id = app.operations.last().expect("an operation").id;
     app.on_finished(id, result);
     harness.run_steps(2);
@@ -190,4 +197,168 @@ fn a_snapshot_that_does_not_start_leaves_no_broken_entry() {
     let app = harness.state();
     let db = app.config.first(EngineId::Redis).unwrap();
     assert!(crate::snapshots::list(&app.paths, db).is_empty());
+}
+
+#[test]
+fn settings_survive_a_restart() {
+    let _turn = turn();
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = window_with(dir.path(), &config_with(&[EngineId::Redis]));
+    click(&mut harness, "PL");
+    assert_eq!(i18n::language(), Language::Pl);
+    let ctx = harness.ctx.clone();
+    for action in [
+        Action::SetTheme(Theme::Light),
+        Action::SetView(crate::config::View::List),
+        Action::SetStopOnExit(true),
+        Action::SetSnapshotBeforeReset(false),
+    ] {
+        harness.state_mut().apply(&ctx, action);
+    }
+    harness.run_steps(3);
+    let saved = harness.state().config.clone();
+    drop(harness);
+    let harness = window(dir.path());
+    let config = &harness.state().config;
+    assert_eq!(*config, saved);
+    assert_eq!(config.language, Some(Language::Pl));
+    assert_eq!(config.theme, Theme::Light);
+    assert!(config.stop_on_exit && !config.snapshot_before_reset);
+    assert!(harness.query_by_label("Zatrzymaj wszystkie").is_some());
+    i18n::set_language(Language::En);
+}
+
+#[test]
+fn a_database_is_added_edited_and_removed() {
+    let _turn = turn();
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = window_with(dir.path(), &config_with(&[EngineId::Postgres]));
+    click(&mut harness, "+  Add database");
+    click(&mut harness, "Add");
+    let app = harness.state();
+    assert_eq!(app.config.databases.len(), 2);
+    assert_eq!(app.config.databases[1].id, "postgres-2");
+    let port = app.config.databases[1].settings.port;
+    assert_ne!(port, 5432);
+    // Its settings opened; an invalid name cannot be saved.
+    {
+        let draft = harness.state_mut().settings.as_mut().unwrap();
+        draft.name = "Shop".into();
+        draft.settings.database = "bad name; drop".into();
+    }
+    harness.run_steps(2);
+    click(&mut harness, "Save");
+    assert!(harness.state().settings.is_some(), "saved an invalid name");
+    harness
+        .state_mut()
+        .settings
+        .as_mut()
+        .unwrap()
+        .settings
+        .database = "shop".into();
+    harness.run_steps(2);
+    click(&mut harness, "Save");
+    assert!(harness.state().settings.is_none());
+    let saved = AppConfig::load(&dir.path().join("config.toml")).unwrap();
+    let db = saved.database("postgres-2").unwrap();
+    assert_eq!(
+        (db.name.as_str(), db.settings.database.as_str()),
+        ("Shop", "shop")
+    );
+    let compose = std::fs::read_to_string(dir.path().join("docker-compose.yml")).unwrap();
+    assert!(compose.contains("POSTGRES_DB: \"shop\""));
+    // Never created: nothing for Docker to do.
+    let ctx = harness.ctx.clone();
+    harness
+        .state_mut()
+        .apply(&ctx, Action::RemoveDatabase("postgres-2".into(), false));
+    let saved = AppConfig::load(&dir.path().join("config.toml")).unwrap();
+    assert!(saved.database("postgres-2").is_none());
+}
+
+#[test]
+fn clicking_start_again_and_again_starts_once() {
+    let _turn = turn();
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = config_with(&[EngineId::Redis]);
+    config.databases[0].settings.port =
+        validate::free_port(&config, "redis", 47_000, validate::is_port_free).unwrap();
+    let mut harness = window_with(dir.path(), &config);
+    let ctx = harness.ctx.clone();
+    for _ in 0..10 {
+        harness
+            .state_mut()
+            .apply(&ctx, Action::Op(OpKind::Start, vec!["redis".into()]));
+    }
+    assert_eq!(harness.state().operations.len(), 1);
+    // The failure of Docker reaches the user, and the card works again.
+    finish(&mut harness, Err("line\nno space left on device".into()));
+    assert!(harness.state().running_op("redis").is_none());
+    assert!(harness
+        .query_all_by_label_contains("no space left on device")
+        .next()
+        .is_some());
+}
+
+#[test]
+fn every_window_opens_in_both_languages_at_any_size() {
+    let _turn = turn();
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = window_with(dir.path(), &config_with(&EngineId::ALL));
+    let ctx = harness.ctx.clone();
+    let mut ids: Vec<DbId> = Vec::new();
+    ids.extend(
+        harness
+            .state()
+            .config
+            .databases
+            .iter()
+            .map(|d| d.id.clone()),
+    );
+    for language in [Language::En, Language::Pl] {
+        for size in [egui::vec2(1100.0, 900.0), egui::vec2(400.0, 480.0)] {
+            harness.set_size(size);
+            harness
+                .state_mut()
+                .apply(&ctx, Action::SetLanguage(language));
+            for view in [crate::config::View::List, crate::config::View::Cards] {
+                harness.state_mut().apply(&ctx, Action::SetView(view));
+                harness.run_steps(2);
+            }
+            for id in &ids {
+                for action in [
+                    Action::OpenSettings(id.clone()),
+                    Action::OpenConnection(id.clone()),
+                    Action::OpenLogs(id.clone()),
+                    Action::OpenSnapshots(id.clone()),
+                    Action::ConfirmReset(id.clone()),
+                    Action::ConfirmRemove(id.clone()),
+                ] {
+                    harness.state_mut().apply(&ctx, action);
+                    harness.run_steps(2);
+                }
+                let app = harness.state_mut();
+                app.settings = None;
+                app.connection_window = None;
+                app.logs_window = None;
+                app.snapshots_window = None;
+                app.confirm_reset = None;
+                app.confirm_remove = None;
+            }
+            harness.state_mut().apply(&ctx, Action::OpenAddDatabase);
+            harness.run_steps(2);
+            harness.state_mut().add_window = None;
+            for check in [
+                None,
+                Some(DockerCheck::NotInstalled),
+                Some(DockerCheck::ComposeMissing),
+                Some(DockerCheck::DaemonDown("refused".into())),
+            ] {
+                harness.state_mut().docker_check = check;
+                harness.run_steps(2);
+            }
+            ready(&mut harness);
+        }
+    }
+    i18n::set_language(Language::En);
 }
