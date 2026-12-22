@@ -117,7 +117,7 @@ impl Engine for MongoDb {
 
     fn run_scripts_args(&self, db: &Database) -> Option<Vec<String>> {
         let run = "mongosh --quiet -u \"$MONGO_INITDB_ROOT_USERNAME\" \
-                   -p \"$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin \
+                   --password=\"$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin \
                    \"$MONGO_INITDB_DATABASE\" --file \"$f\"";
         Some(super::exec_args(
             db.service(),
@@ -138,8 +138,8 @@ impl Engine for MongoDb {
                 "mongosh",
                 "-u",
                 &s.user,
-                "-p",
-                &s.password,
+                // Joined, as a password may start with a dash.
+                &format!("--password={}", s.password),
                 "--authenticationDatabase",
                 "admin",
                 &s.database,
@@ -186,5 +186,15 @@ mod tests {
         assert_eq!(args[2], "mongodb");
         assert!(args[5].contains("for f in /docker-entrypoint-initdb.d/20-*.js; do"));
         assert!(args[5].contains("--authenticationDatabase admin"));
+    }
+
+    #[test]
+    fn a_password_with_a_dash_is_not_read_as_an_option() {
+        let mut db = Database::first(EngineId::MongoDb);
+        db.settings.password = "-secret".into();
+        let console = MongoDb.console_args(&db).unwrap();
+        assert!(console.contains(&"--password=-secret".to_owned()));
+        let scripts = MongoDb.run_scripts_args(&db).unwrap();
+        assert!(scripts[5].contains("--password=\"$MONGO_INITDB_ROOT_PASSWORD\""));
     }
 }

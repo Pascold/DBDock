@@ -168,7 +168,7 @@ fn mysql_tools(engine: EngineId) -> (&'static str, &'static str, &'static str) {
 const SQLCMD: &str =
     "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$MSSQL_SA_PASSWORD\"";
 const MONGO_AUTH: &str = "--host \"$HOSTNAME\" -u \"$MONGO_INITDB_ROOT_USERNAME\" \
-                          -p \"$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin";
+                          --password=\"$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin";
 const FB_BIN: &str = "/opt/firebird/bin";
 
 /// Script that waits for the server and writes the dump to [`DUMP`].
