@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Starting a database whose port another program uses asks what to do and
+  offers the next free port (**Use 3308 and start**) instead of failing
+  with an error from Docker. With several databases, the others start
+  right away.
+- **Logs** have a text filter and an **Errors only** switch. **Copy** copies
+  the lines shown.
+
+### Fixed
+
+- New and duplicated databases skip ports that other programs use, not
+  only those of other databases in DBDock.
+
 ## [0.4.4] - 2026-12-17
 
 ### Added

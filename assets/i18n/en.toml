@@ -295,6 +295,22 @@ refresh = "Refresh"
 auto_refresh = "Auto refresh"
 last_lines = "last {count} lines"
 empty = "No log output yet."
+shown_lines = "{shown} of {count} lines"
+filter_hint = "Show only lines with…"
+errors_only = "Errors only"
+errors_only_hint = "Lines with words such as error, fatal, failed or cannot"
+no_match = "No matching lines."
+
+[ports]
+title = "Port already in use"
+text = "Something else already listens on this port, for example a locally installed database, so the start would fail:"
+row = "{name}: port {port} is taken, {offer} is free"
+row_none = "{name}: port {port} is taken, no free port nearby"
+note = "The new port is saved in the settings. Programs that connect to the database have to use it too."
+use_one = "Use {port} and start"
+use_all = "Use the free ports and start"
+anyway = "Start anyway"
+anyway_hint = "Keep the port, for example after you closed the other program"
 
 [reset]
 title = "Reset {engine}?"

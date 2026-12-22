@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use crate::compose::{self, ComposeContext};
 use crate::config::validate::{self, Severity};
 use crate::config::{AppConfig, Database, DbId, Language, Theme};
-use crate::docker::status::{engine_status, ContainerState, EngineStatus};
+use crate::docker::status::{engine_status, holds_own_port, ContainerState, EngineStatus};
 use crate::docker::worker::{Docker, Event, OpId, OpKind};
 use crate::docker::DockerCheck;
 use crate::engines::EngineId;
@@ -85,6 +85,10 @@ impl Operation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Op(OpKind, Vec<DbId>),
+    /// Switch these databases to the offered free ports, then start them.
+    StartOnFreePorts(OpKind, Vec<validate::BusyPort>),
+    /// Start although their ports look taken.
+    StartAnyway(OpKind, Vec<DbId>),
     StartAllEnabled,
     StopAll,
     SetEnabled(DbId, bool),
@@ -184,6 +188,8 @@ pub struct DbDockApp {
     pub(crate) snapshots_window: Option<crate::ui::snapshots::SnapshotsWindow>,
     pub(crate) images_window: Option<crate::ui::images::ImagesWindow>,
     pub(crate) confirm_reset: Option<DbId>,
+    /// Databases not started because something listens on their port.
+    pub(crate) port_window: Option<crate::ui::ports::PortWindow>,
     pub(crate) add_window: Option<crate::ui::databases::AddDatabase>,
     pub(crate) setup_window: Option<crate::ui::setup::SetupWindow>,
     pub(crate) confirm_remove: Option<crate::ui::databases::RemoveDatabase>,
@@ -276,6 +282,7 @@ impl DbDockApp {
             snapshots_window: None,
             images_window: None,
             confirm_reset: None,
+            port_window: None,
             add_window: None,
             setup_window: None,
             confirm_remove: None,
@@ -542,7 +549,7 @@ impl DbDockApp {
         }
         self.toasts
             .info(tf("app.autostarting", &[("names", &self.db_names(&ids))]));
-        self.start_op(OpKind::Start, ids, None);
+        self.start_checked(OpKind::Start, ids);
     }
 
     pub(crate) fn update_statuses(&mut self) {
@@ -660,8 +667,10 @@ impl DbDockApp {
 
     pub(crate) fn apply(&mut self, ctx: &egui::Context, action: Action) {
         match action {
-            Action::Op(kind, engines) => {
-                self.start_op(kind, engines, None);
+            Action::Op(kind, engines) => self.start_checked(kind, engines),
+            Action::StartOnFreePorts(kind, busy) => self.start_on_free_ports(kind, &busy),
+            Action::StartAnyway(kind, ids) => {
+                self.start_op(kind, ids, None);
             }
             Action::StartAllEnabled => {
                 // InterBase is enabled by its wizard before the license exists.
@@ -673,7 +682,7 @@ impl DbDockApp {
                 if engines.is_empty() {
                     self.toasts.info(t("app.none_enabled"));
                 } else {
-                    self.start_op(OpKind::Start, engines, None);
+                    self.start_checked(OpKind::Start, engines);
                 }
             }
             Action::StopAll => {
@@ -754,7 +763,7 @@ impl DbDockApp {
                 self.interbase_wizard = false;
                 if let Some(db) = self.config.first(EngineId::InterBase) {
                     let id = db.id.clone();
-                    self.start_op(OpKind::Start, vec![id], None);
+                    self.start_checked(OpKind::Start, vec![id]);
                 }
             }
             Action::OpenSettings(id) => {
@@ -812,7 +821,7 @@ impl DbDockApp {
                     self.toasts.info(t("app.none_enabled"));
                 } else {
                     let kind = if start { OpKind::Start } else { OpKind::Stop };
-                    self.start_op(kind, ids, None);
+                    self.start_checked(kind, ids);
                 }
             }
             Action::SetStopOnExit(stop) => {
@@ -880,6 +889,7 @@ impl DbDockApp {
             return;
         }
         let mut db = self.config.new_database(engine);
+        validate::avoid_busy_port(&self.config, &mut db, validate::is_port_free);
         if !version.trim().is_empty() {
             db.settings.version = version.trim().to_owned();
         }
@@ -918,7 +928,7 @@ impl DbDockApp {
             return;
         };
         let name = tf("databases.copy_name", &[("name", &source.name)]);
-        let Some(copy) = self.config.duplicate(id, name) else {
+        let Some(mut copy) = self.config.duplicate(id, name) else {
             self.toasts.info(t("databases.only_one"));
             return;
         };
@@ -927,6 +937,7 @@ impl DbDockApp {
                 .info(tf("app.busy", &[("engine", &source.name)]));
             return;
         }
+        validate::avoid_busy_port(&self.config, &mut copy, validate::is_port_free);
         let has_data = self.status(id).is_created();
         let index = self
             .config
@@ -1125,9 +1136,7 @@ impl DbDockApp {
         let display = db.name.clone();
         self.save_config();
         match outcome {
-            SettingsOutcome::SaveAndRecreate => {
-                self.start_op(OpKind::Recreate, vec![id], None);
-            }
+            SettingsOutcome::SaveAndRecreate => self.start_checked(OpKind::Recreate, vec![id]),
             SettingsOutcome::SaveAndReset => self.reset_and_start(&id),
             SettingsOutcome::SaveAndUpgrade => {
                 if let Some(old) = old {
@@ -1282,6 +1291,59 @@ impl DbDockApp {
             }
         }
         self.start_op(OpKind::Reset, vec![id.to_owned()], None)
+    }
+
+    /// Starts `kind` like [`Self::start_op`], but asks first about databases
+    /// whose port another program uses; the others start right away.
+    fn start_checked(&mut self, kind: OpKind, ids: Vec<DbId>) {
+        let ready = self
+            .docker_check
+            .as_ref()
+            .is_some_and(DockerCheck::is_ready);
+        let checked = matches!(kind, OpKind::Start | OpKind::Recreate)
+            && ready
+            && !ids.iter().any(|id| self.running_op(id).is_some());
+        let busy = if checked {
+            validate::busy_ports(
+                &self.config,
+                &ids,
+                |db| holds_own_port(db, &self.containers),
+                validate::is_port_free,
+            )
+        } else {
+            Vec::new()
+        };
+        if busy.is_empty() {
+            self.start_op(kind, ids, None);
+            return;
+        }
+        let free: Vec<DbId> = ids
+            .into_iter()
+            .filter(|id| busy.iter().all(|b| b.db != *id))
+            .collect();
+        if !free.is_empty() {
+            self.start_op(kind, free, None);
+        }
+        self.port_window = Some(crate::ui::ports::PortWindow { kind, busy });
+    }
+
+    /// Switches the databases to the ports offered for them and starts them.
+    /// Checks again, as an offered port may be taken by now.
+    fn start_on_free_ports(&mut self, kind: OpKind, busy: &[validate::BusyPort]) {
+        for item in busy {
+            let Some(offer) = item.offer else {
+                continue;
+            };
+            if let Some(db) = self.config.database_mut(&item.db) {
+                db.settings.port = offer;
+            }
+            // Open settings would write the old port back.
+            if let Some(draft) = self.settings.as_mut().filter(|s| s.db == item.db) {
+                draft.port_moved(item.port, offer);
+            }
+        }
+        self.save_config();
+        self.start_checked(kind, busy.iter().map(|b| b.db.clone()).collect());
     }
 
     /// Validates, writes the compose file and starts the operation.
@@ -1737,6 +1799,7 @@ impl eframe::App for DbDockApp {
         self.setup_window_ui(&ctx, &mut actions);
         self.take_dropped_files(&ctx, &mut actions);
         self.reset_confirm_ui(&ctx, &mut actions);
+        self.port_window_ui(&ctx, &mut actions);
         self.interbase_wizard_ui(&ctx, &mut actions);
         self.output_window_ui(&ctx);
         self.toasts.show(&ctx, &mut actions);

@@ -6,6 +6,7 @@ pub mod docker_missing;
 pub mod dumps;
 pub mod images;
 pub mod interbase;
+pub mod ports;
 pub mod settings;
 pub mod setup;
 pub mod snapshots;

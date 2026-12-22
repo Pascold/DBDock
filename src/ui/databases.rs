@@ -5,7 +5,7 @@ use egui::RichText;
 use super::theme::{engine_color, ERROR_COLOR, WARNING_COLOR};
 use crate::app::{Action, DbDockApp};
 use crate::compose::PROJECT;
-use crate::config::{AppConfig, DbId};
+use crate::config::{validate, AppConfig, DbId};
 use crate::engines::EngineId;
 use crate::i18n::{t, tf};
 
@@ -17,6 +17,8 @@ pub struct AddDatabase {
     pub name: String,
     /// Group or project; empty for none.
     pub group: String,
+    /// Ports probed while the window is open: whether they are free.
+    probed: std::collections::HashMap<u16, bool>,
 }
 
 impl AddDatabase {
@@ -31,6 +33,7 @@ impl AddDatabase {
             version: engine.engine().default_settings().version,
             name: String::new(),
             group: String::new(),
+            probed: Default::default(),
         }
     }
 }
@@ -57,7 +60,14 @@ impl DbDockApp {
             return;
         };
         let config = &self.config;
-        let preview = config.new_database(window.engine);
+        let mut preview = config.new_database(window.engine);
+        let probed = std::cell::RefCell::new(&mut window.probed);
+        validate::avoid_busy_port(config, &mut preview, |port| {
+            *probed
+                .borrow_mut()
+                .entry(port)
+                .or_insert_with(|| validate::is_port_free(port))
+        });
         let can_add = config.can_add(window.engine);
         let mut open = true;
         let mut cancel = false;

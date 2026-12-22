@@ -97,7 +97,7 @@ you, so you don't need to know Docker. You only need to have it installed.
   the group shown) with their settings and scripts into one `.toml` file;
   **Import setup** adds them on another computer as new databases, moving
   ports that are taken.
-- **Logs** of each database, the full output of every Docker command and
+- **Logs** of each database (with a text filter and an errors-only view), the full output of every Docker command and
   clear error messages. When a database does not start, its card shows why
   (the failing check or the error from its log) and offers a reset when the
   data belongs to another version.
@@ -284,8 +284,9 @@ The image exists for x86-64 only.
 ## FAQ / Troubleshooting
 
 **"Another program listens on this port"** — something else (often a locally
-installed database) uses the port. Stop it or pick another host port in
-**Settings**; your connection strings follow automatically.
+installed database) uses the port. Stop it, or let DBDock switch to the next
+free port: it offers one when you start the database and in **Settings**.
+The connection strings it shows follow automatically.
 
 **SQL Server on Apple Silicon (ARM)** — Microsoft publishes x86-64 images
 only. DBDock runs them with `platform: linux/amd64`; enable *Use Rosetta for

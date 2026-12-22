@@ -7,6 +7,7 @@ use egui::{Align2, RichText};
 use super::theme::ERROR_COLOR;
 use crate::app::{Action, DbDockApp};
 use crate::config::DbId;
+use crate::docker::diagnose::is_error_line;
 use crate::engines::EngineId;
 use crate::i18n::{t, tf};
 
@@ -21,6 +22,10 @@ pub struct LogsWindow {
     pub loading: bool,
     pub auto_refresh: bool,
     pub fetched_at: Option<Instant>,
+    /// Show only lines with this text.
+    pub filter: String,
+    /// Show only lines that report a problem.
+    pub errors_only: bool,
 }
 
 impl LogsWindow {
@@ -31,6 +36,8 @@ impl LogsWindow {
             loading: false,
             auto_refresh: true,
             fetched_at: None,
+            filter: String::new(),
+            errors_only: false,
         }
     }
 
@@ -40,6 +47,16 @@ impl LogsWindow {
                 || (self.auto_refresh
                     && self.fetched_at.is_some_and(|t| t.elapsed() >= LOGS_REFRESH)))
     }
+}
+
+/// The lines of `text` that contain `filter` (in any case) and, with
+/// `errors_only`, report a problem.
+fn filter_lines<'a>(text: &'a str, filter: &str, errors_only: bool) -> Vec<&'a str> {
+    let filter = filter.trim().to_lowercase();
+    text.lines()
+        .filter(|line| !errors_only || is_error_line(line))
+        .filter(|line| filter.is_empty() || line.to_lowercase().contains(&filter))
+        .collect()
 }
 
 impl DbDockApp {
@@ -130,6 +147,14 @@ impl DbDockApp {
         };
         let mut open = true;
         let mut refresh = false;
+        // What the filter leaves: the text and its number of lines.
+        let filtered = match &logs.text {
+            Some(Ok(text)) if logs.errors_only || !logs.filter.trim().is_empty() => {
+                let lines = filter_lines(text, &logs.filter, logs.errors_only);
+                Some((lines.join("\n"), lines.len(), text.lines().count()))
+            }
+            _ => None,
+        };
         egui::Window::new(tf("logs.title", &[("engine", &name)]))
             .id(egui::Id::unique("logs-window"))
             .open(&mut open)
@@ -146,19 +171,32 @@ impl DbDockApp {
                     ui.checkbox(&mut logs.auto_refresh, t("logs.auto_refresh"));
                     if let Some(Ok(text)) = &logs.text {
                         if ui.button(t("common.copy")).clicked() {
-                            ui.ctx().copy_text(text.clone());
+                            let shown = filtered.as_ref().map_or(text, |(shown, ..)| shown);
+                            ui.ctx().copy_text(shown.clone());
                         }
                     }
                     if logs.loading {
                         ui.spinner();
                     }
-                    ui.label(
-                        RichText::new(tf(
+                    let lines = match &filtered {
+                        Some((_, shown, all)) => {
+                            tf("logs.shown_lines", &[("shown", shown), ("count", all)])
+                        }
+                        None => tf(
                             "logs.last_lines",
                             &[("count", &crate::docker::worker::LOG_LINES)],
-                        ))
-                        .weak(),
+                        ),
+                    };
+                    ui.label(RichText::new(lines).weak());
+                });
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut logs.filter)
+                            .hint_text(t("logs.filter_hint"))
+                            .desired_width(260.0),
                     );
+                    ui.checkbox(&mut logs.errors_only, t("logs.errors_only"))
+                        .on_hover_text(t("logs.errors_only_hint"));
                 });
                 ui.separator();
                 egui::ScrollArea::both()
@@ -171,7 +209,13 @@ impl DbDockApp {
                         Some(Ok(text)) if text.trim().is_empty() => {
                             ui.label(RichText::new(t("logs.empty")).weak());
                         }
+                        Some(Ok(_))
+                            if filtered.as_ref().is_some_and(|(_, shown, _)| *shown == 0) =>
+                        {
+                            ui.label(RichText::new(t("logs.no_match")).weak());
+                        }
                         Some(Ok(text)) => {
+                            let text = filtered.as_ref().map_or(text, |(shown, ..)| shown);
                             ui.add(egui::Label::new(RichText::new(text).monospace()).extend());
                         }
                         Some(Err(e)) => {
@@ -258,5 +302,23 @@ fn connection_note(id: EngineId) -> Option<&'static str> {
         EngineId::MongoDb => Some(t("connection.note_mongodb")),
         EngineId::Redis => Some(t("connection.note_redis")),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_lines_are_filtered() {
+        let log = "ready to accept connections\nFATAL: role \"Bob\" missing\nERROR: syntax\n";
+        assert_eq!(filter_lines(log, " ", false).len(), 3);
+        assert_eq!(
+            filter_lines(log, "bob", false),
+            ["FATAL: role \"Bob\" missing"]
+        );
+        assert_eq!(filter_lines(log, "", true).len(), 2);
+        assert_eq!(filter_lines(log, "SYNTAX", true), ["ERROR: syntax"]);
+        assert!(filter_lines(log, "ready", true).is_empty());
     }
 }

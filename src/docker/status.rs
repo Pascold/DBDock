@@ -24,9 +24,33 @@ pub struct ContainerState {
     pub health: String,
     #[serde(rename = "ExitCode", default)]
     pub exit_code: i64,
+    /// Ports it publishes; `null` or missing without any (or in old versions).
+    #[serde(rename = "Publishers", default)]
+    pub publishers: Option<Vec<Publisher>>,
     /// Why the container does not work, filled in by the poller.
     #[serde(skip)]
     pub diagnosis: Option<super::diagnose::Diagnosis>,
+}
+
+/// A port published by a container.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Publisher {
+    /// Port on the host; 0 if it is only exposed.
+    #[serde(rename = "PublishedPort", default)]
+    pub published_port: u16,
+}
+
+/// True if the running container of `db` itself listens on its configured
+/// port. Without port details any running container of `db` counts.
+pub fn holds_own_port(db: &Database, containers: &[ContainerState]) -> bool {
+    containers
+        .iter()
+        .filter(|c| c.service == db.service())
+        .filter(|c| matches!(c.state.as_str(), "running" | "restarting" | "paused"))
+        .any(|c| match c.publishers.as_deref() {
+            None | Some([]) => true,
+            Some(ports) => ports.iter().any(|p| p.published_port == db.settings.port),
+        })
 }
 
 /// Parses `ps` output. Compose prints one JSON object per line (newer
@@ -224,7 +248,29 @@ mod tests {
             state: state.into(),
             health: health.into(),
             exit_code,
+            publishers: None,
         }
+    }
+
+    #[test]
+    fn own_port_is_held_by_the_running_container() {
+        let db = first(EngineId::Postgres);
+        let ps = |state: &str, publishers: &str| {
+            parse_ps(&format!(
+                r#"{{"Service":"postgres","State":"{state}","Publishers":{publishers}}}"#
+            ))
+            .unwrap()
+        };
+        let own =
+            r#"[{"URL":"127.0.0.1","TargetPort":5432,"PublishedPort":5432,"Protocol":"tcp"}]"#;
+        let old =
+            r#"[{"URL":"127.0.0.1","TargetPort":5432,"PublishedPort":5440,"Protocol":"tcp"}]"#;
+        assert!(holds_own_port(&db, &ps("running", own)));
+        assert!(!holds_own_port(&db, &ps("exited", "[]")));
+        assert!(!holds_own_port(&db, &[]));
+        // The port was changed in the settings; the container has the old one.
+        assert!(!holds_own_port(&db, &ps("running", old)));
+        assert!(holds_own_port(&db, &ps("restarting", "null")));
     }
 
     #[test]

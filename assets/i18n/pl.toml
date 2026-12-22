@@ -295,6 +295,22 @@ refresh = "Odśwież"
 auto_refresh = "Odświeżaj automatycznie"
 last_lines = "ostatnie {count} linii"
 empty = "Brak logów."
+shown_lines = "{shown} z {count} linii"
+filter_hint = "Pokaż tylko linie z tekstem…"
+errors_only = "Tylko błędy"
+errors_only_hint = "Linie ze słowami takimi jak error, fatal, failed lub cannot"
+no_match = "Brak pasujących linii."
+
+[ports]
+title = "Port jest już zajęty"
+text = "Coś innego już nasłuchuje na tym porcie, na przykład lokalnie zainstalowana baza, więc start by się nie udał:"
+row = "{name}: port {port} jest zajęty, wolny jest {offer}"
+row_none = "{name}: port {port} jest zajęty, brak wolnego w pobliżu"
+note = "Nowy port zostanie zapisany w ustawieniach. Programy łączące się z bazą też muszą go używać."
+use_one = "Użyj {port} i uruchom"
+use_all = "Użyj wolnych portów i uruchom"
+anyway = "Uruchom mimo to"
+anyway_hint = "Zostaw ten port, na przykład gdy inny program jest już zamknięty"
 
 [reset]
 title = "Zresetować {engine}?"

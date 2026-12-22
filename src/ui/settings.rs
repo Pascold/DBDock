@@ -72,6 +72,15 @@ impl SettingsDraft {
         }
     }
 
+    /// The saved port changed from `old` to `new` while the window is open.
+    pub fn port_moved(&mut self, old: u16, new: u16) {
+        self.original.port = new;
+        if self.settings.port == old {
+            self.settings.port = new;
+            self.port_text = new.to_string();
+        }
+    }
+
     fn port_free(&mut self, status: EngineStatus) -> bool {
         let port = self.settings.port;
         // While our own container publishes the saved port, it is busy by

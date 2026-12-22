@@ -2,7 +2,7 @@
 
 use std::net::{Ipv4Addr, TcpListener};
 
-use super::{AppConfig, Database, EngineSettings};
+use super::{AppConfig, Database, DbId, EngineSettings};
 use crate::engines::{EngineId, Field};
 
 /// Characters that may not appear in passwords. They would have to be
@@ -237,6 +237,57 @@ pub fn free_port(
         .find(|port| !used.contains(port) && port_free(*port))
 }
 
+/// Moves the new database `db` (not part of `config` yet) to the next free
+/// port if another program listens on the one it got.
+pub fn avoid_busy_port(config: &AppConfig, db: &mut Database, port_free: impl Fn(u16) -> bool) {
+    let port = db.settings.port;
+    if port != 0 && !port_free(port) {
+        db.settings.port = free_port(config, &db.id, port, port_free).unwrap_or(port);
+    }
+}
+
+/// A database that cannot start because something listens on its port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BusyPort {
+    pub db: DbId,
+    pub port: u16,
+    /// The next free port, different for every database of the list.
+    pub offer: Option<u16>,
+}
+
+/// The databases of `ids` whose port is taken. `held` tells whether the
+/// database's own container publishes the port, which makes it busy by
+/// definition.
+pub fn busy_ports(
+    config: &AppConfig,
+    ids: &[DbId],
+    held: impl Fn(&Database) -> bool,
+    port_free: impl Fn(u16) -> bool,
+) -> Vec<BusyPort> {
+    // Offers are entered here, so the next database gets another port.
+    let mut planned = config.clone();
+    let mut busy = Vec::new();
+    for id in ids {
+        let Some(db) = config.database(id) else {
+            continue;
+        };
+        let port = db.settings.port;
+        if !db.engine.engine().uses(Field::Port) || port == 0 || held(db) || port_free(port) {
+            continue;
+        }
+        let offer = free_port(&planned, id, port, &port_free);
+        if let (Some(offer), Some(db)) = (offer, planned.database_mut(id)) {
+            db.settings.port = offer;
+        }
+        busy.push(BusyPort {
+            db: id.clone(),
+            port,
+            offer,
+        });
+    }
+    busy
+}
+
 /// SQL Server password policy: at least 8 characters from at least three of
 /// the four categories upper case, lower case, digits and symbols.
 pub fn mssql_password_ok(password: &str) -> bool {
@@ -331,11 +382,15 @@ fn is_valid_tag(s: &str) -> bool {
 
 /// True if nothing listens on `port`, neither on all interfaces nor on
 /// loopback (Windows allows binding the more specific address even when the
-/// wildcard one is taken, so both are checked).
+/// wildcard one is taken, so both are checked). On Linux and macOS a port
+/// below 1024 that only root may open counts as free: Docker can publish it.
 pub fn is_port_free(port: u16) -> bool {
     [Ipv4Addr::UNSPECIFIED, Ipv4Addr::LOCALHOST]
         .into_iter()
-        .all(|ip| TcpListener::bind((ip, port)).is_ok())
+        .all(|ip| match TcpListener::bind((ip, port)) {
+            Ok(_) => true,
+            Err(e) => cfg!(unix) && e.kind() == std::io::ErrorKind::PermissionDenied,
+        })
 }
 
 #[cfg(test)]
@@ -482,6 +537,42 @@ mod tests {
         assert_eq!(free_port(&config, "firebird", 3050, |_| true), Some(3052));
         assert_eq!(free_port(&config, "postgres", 5432, |_| false), None);
         assert_eq!(free_port(&config, "postgres", u16::MAX, |_| true), None);
+    }
+
+    #[test]
+    fn new_databases_avoid_ports_of_other_programs() {
+        let config = AppConfig::default();
+        let mut db = config.new_database(EngineId::Postgres);
+        avoid_busy_port(&config, &mut db, |_| true);
+        assert_eq!(db.settings.port, 5433);
+        avoid_busy_port(&config, &mut db, |p| p != 5433);
+        assert_eq!(db.settings.port, 5434);
+        // Nothing free: the port stays and Settings show the problem.
+        avoid_busy_port(&config, &mut db, |_| false);
+        assert_eq!(db.settings.port, 5434);
+    }
+
+    #[test]
+    fn busy_ports_get_different_offers() {
+        let config = AppConfig::default();
+        let ids: Vec<DbId> = ["postgres", "mariadb", "mysql", "sqlite", "gone"]
+            .map(DbId::from)
+            .to_vec();
+        let taken = |p: u16| ![3306, 3307].contains(&p);
+        let busy = busy_ports(&config, &ids, |_| false, taken);
+        let found: Vec<_> = busy
+            .iter()
+            .map(|b| (b.db.as_str(), b.port, b.offer))
+            .collect();
+        assert_eq!(
+            found,
+            [("mariadb", 3306, Some(3308)), ("mysql", 3307, Some(3309))]
+        );
+
+        // The own container holds the port.
+        let busy = busy_ports(&config, &ids, |db| db.id == "mariadb", taken);
+        assert_eq!(busy.len(), 1);
+        assert_eq!(busy[0].db, "mysql");
     }
 
     #[test]

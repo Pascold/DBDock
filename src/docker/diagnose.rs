@@ -130,14 +130,17 @@ pub fn from_health(json: &str) -> Option<Diagnosis> {
     })
 }
 
+/// True if a log line reports a problem.
+pub fn is_error_line(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    ERROR_WORDS.iter().any(|w| lower.contains(w))
+}
+
 /// Diagnosis from the last lines of `docker logs`: the last error line,
 /// with a following PostgreSQL `DETAIL:` line.
 pub fn from_logs(logs: &str) -> Option<Diagnosis> {
     let lines: Vec<&str> = logs.lines().map(str::trim).collect();
-    let index = lines.iter().rposition(|line| {
-        let lower = line.to_lowercase();
-        ERROR_WORDS.iter().any(|w| lower.contains(w))
-    })?;
+    let index = lines.iter().rposition(|line| is_error_line(line))?;
     let mut text = strip_prefix(lines[index]).to_owned();
     if let Some(detail) = lines.get(index + 1).filter(|l| l.contains("DETAIL:")) {
         text.push('\n');
@@ -292,6 +295,7 @@ mod tests {
     #[test]
     fn what_is_checked() {
         let c = |state: &str, health: &str, exit_code: i64, service: &str| ContainerState {
+            publishers: None,
             service: service.into(),
             name: format!("dbdock-{service}-1"),
             image: String::new(),

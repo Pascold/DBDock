@@ -99,7 +99,7 @@ masz go zainstalowanego.
   (albo pokazaną grupę) z ustawieniami i skryptami do jednego pliku
   `.toml`; **Importuj zestaw** dodaje je na innym komputerze jako nowe bazy,
   przesuwając zajęte porty.
-- **Logi** każdej bazy, pełne wyjście każdego polecenia Dockera i czytelne
+- **Logi** każdej bazy (z filtrem tekstu i widokiem samych błędów), pełne wyjście każdego polecenia Dockera i czytelne
   komunikaty błędów. Gdy baza nie startuje, karta pokazuje dlaczego
   (nieudany healthcheck albo błąd z logu) i proponuje reset, gdy dane
   pochodzą z innej wersji.
@@ -289,8 +289,9 @@ Obraz istnieje tylko dla x86-64.
 ## FAQ / Rozwiązywanie problemów
 
 **„Inny program nasłuchuje na tym porcie”** — port zajmuje coś innego
-(często lokalnie zainstalowana baza). Zatrzymaj to albo wybierz inny port w
-**Ustawieniach**; connection stringi zmienią się same.
+(często lokalnie zainstalowana baza). Zatrzymaj to albo pozwól DBDock przejść na
+najbliższy wolny port: proponuje go przy starcie bazy i w **Ustawieniach**.
+Pokazywane connection stringi zmienią się same.
 
 **SQL Server na Apple Silicon (ARM)** — Microsoft publikuje tylko obrazy
 x86-64. DBDock uruchamia je z `platform: linux/amd64`; włącz w ustawieniach
