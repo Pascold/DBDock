@@ -20,9 +20,9 @@ use crate::update::{self, Release};
 
 /// How many finished operations are remembered for the output window.
 const KEPT_OPERATIONS: usize = 20;
-/// How often DBDock asks GitHub for a new release while it stays open.
 /// How often CPU and memory are read.
 const STATS_INTERVAL: Duration = Duration::from_secs(5);
+/// How often DBDock asks GitHub for a new release while it stays open.
 const UPDATE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 /// How often the disk usage shown on the cards is read again.
 const USAGE_INTERVAL: Duration = Duration::from_secs(60);
@@ -171,6 +171,9 @@ pub enum Action {
 pub struct DbDockApp {
     pub(crate) paths: AppPaths,
     pub(crate) config: AppConfig,
+    /// Why `config.toml` could be neither read nor set aside. It is then not
+    /// written either, or the defaults would replace the user's databases.
+    config_unread: Option<String>,
     pub(crate) docker: Docker,
     /// `None` while the check runs.
     pub(crate) docker_check: Option<DockerCheck>,
@@ -237,15 +240,25 @@ pub struct DbDockApp {
 
 impl DbDockApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let ctx = cc.egui_ctx.clone();
         let mut toasts = Toasts::default();
-
         let paths = AppPaths::detect().unwrap_or_else(|| {
             toasts.error(t("app.no_config_dir"));
             AppPaths::new("DBDock")
         });
-        let config = load_config(&paths, &mut toasts);
         let tray = crate::tray::Tray::new(&cc.egui_ctx, APP_ICON, "DBDock");
+        Self::open(cc, paths, toasts, tray)
+    }
+
+    /// The app on the files in `paths` (tests use a temporary folder and no
+    /// tray icon).
+    fn open(
+        cc: &eframe::CreationContext<'_>,
+        paths: AppPaths,
+        mut toasts: Toasts,
+        tray: Option<crate::tray::Tray>,
+    ) -> Self {
+        let ctx = cc.egui_ctx.clone();
+        let (config, config_unread) = load_config(&paths, &mut toasts);
         // Started hidden by the system but without a tray icon: show the
         // window, or nothing could bring it back.
         let hidden = std::env::args().any(|a| a == crate::tray::autostart::HIDDEN_ARG);
@@ -268,6 +281,7 @@ impl DbDockApp {
         let app = Self {
             paths,
             config,
+            config_unread,
             docker,
             docker_check: None,
             containers: Vec::new(),
@@ -349,6 +363,11 @@ impl DbDockApp {
     }
 
     pub(crate) fn save_config(&mut self) {
+        if let Some(reason) = &self.config_unread {
+            self.toasts
+                .error(tf("app.save_failed", &[("error", reason)]));
+            return;
+        }
         if let Err(e) = self.config.save(&self.paths.config_file()) {
             self.toasts.error(tf("app.save_failed", &[("error", &e)]));
         }
@@ -985,12 +1004,15 @@ impl DbDockApp {
             was_up,
             owner,
         ));
-        self.begin_op(
+        let op = self.begin_op(
             OpKind::Duplicate,
             vec![id.to_owned(), copy_id],
             None,
             Some(commands),
         );
+        if op.is_none() {
+            let _ = crate::snapshots::delete(&snapshot);
+        }
     }
 
     /// Opens the command-line client of `id` in a new terminal window.
@@ -1135,6 +1157,9 @@ impl DbDockApp {
         db.group = draft.group.trim().to_owned();
         let display = db.name.clone();
         self.save_config();
+        if let (SettingsOutcome::SaveAndReset, Some(old)) = (outcome, &old) {
+            self.rename_sqlite_file(old);
+        }
         match outcome {
             SettingsOutcome::SaveAndRecreate => self.start_checked(OpKind::Recreate, vec![id]),
             SettingsOutcome::SaveAndReset => self.reset_and_start(&id),
@@ -1218,6 +1243,25 @@ impl DbDockApp {
         }
     }
 
+    /// Before a reset with a new SQLite file name: gives the file of `old` the
+    /// new name, so the reset saves and deletes the data that is there.
+    fn rename_sqlite_file(&mut self, old: &Database) {
+        let Some(new) = self.db(&old.id).filter(|_| old.engine == EngineId::Sqlite) else {
+            return;
+        };
+        let from = crate::engines::sqlite::database_file(old, &self.paths);
+        let to = crate::engines::sqlite::database_file(new, &self.paths);
+        if from == to || to.exists() || !from.is_file() {
+            return;
+        }
+        if let Err(e) = std::fs::rename(&from, &to) {
+            self.toasts.error(tf(
+                "app.delete_failed",
+                &[("path", &from.display()), ("error", &e)],
+            ));
+        }
+    }
+
     /// Deletes the data of `id` and starts it again with the current settings.
     pub(crate) fn reset_and_start(&mut self, id: &str) {
         if let Some(op) = self.reset(id) {
@@ -1231,7 +1275,11 @@ impl DbDockApp {
     /// data if that is switched on. Returns the first operation of the chain.
     pub(crate) fn reset(&mut self, id: &str) -> Option<OpId> {
         let db = self.db(id)?.clone();
-        let has_data = self.status(id).is_created();
+        let has_data = match db.engine {
+            // Its container may have failed before there was a file.
+            EngineId::Sqlite => crate::engines::sqlite::database_file(&db, &self.paths).is_file(),
+            _ => self.status(id).is_created(),
+        };
         if !(self.config.snapshot_before_reset
             && has_data
             && crate::snapshots::supported(db.engine))
@@ -1277,6 +1325,10 @@ impl DbDockApp {
 
     /// Removes the container and data of `id` right away.
     fn reset_now(&mut self, id: &str) -> Option<OpId> {
+        // Before the file is gone.
+        if !self.can_begin(std::slice::from_ref(&id.to_owned())) {
+            return None;
+        }
         let db = self.db(id)?;
         if db.engine == EngineId::Sqlite {
             let file = crate::engines::sqlite::database_file(db, &self.paths);
@@ -1367,6 +1419,24 @@ impl DbDockApp {
         self.begin_op(kind, vec![id.to_owned()], None, Some(commands))
     }
 
+    /// Whether an operation on `ids` can start now; says why not.
+    fn can_begin(&mut self, ids: &[DbId]) -> bool {
+        if !self
+            .docker_check
+            .as_ref()
+            .is_some_and(DockerCheck::is_ready)
+        {
+            self.toasts.error(t("app.docker_unavailable"));
+            return false;
+        }
+        if let Some(busy) = ids.iter().find(|id| self.running_op(id).is_some()) {
+            let name = self.db_names(std::slice::from_ref(busy));
+            self.toasts.info(tf("app.busy", &[("engine", &name)]));
+            return false;
+        }
+        true
+    }
+
     pub(crate) fn begin_op(
         &mut self,
         kind: OpKind,
@@ -1374,17 +1444,7 @@ impl DbDockApp {
         disable_after: Option<DbId>,
         plan: Option<Vec<Vec<String>>>,
     ) -> Option<OpId> {
-        if !self
-            .docker_check
-            .as_ref()
-            .is_some_and(DockerCheck::is_ready)
-        {
-            self.toasts.error(t("app.docker_unavailable"));
-            return None;
-        }
-        if let Some(busy) = engines.iter().find(|id| self.running_op(id).is_some()) {
-            let name = self.db_names(std::slice::from_ref(busy));
-            self.toasts.info(tf("app.busy", &[("engine", &name)]));
+        if !self.can_begin(&engines) {
             return None;
         }
         if matches!(kind, OpKind::Start | OpKind::Recreate | OpKind::Restart) {
@@ -1509,7 +1569,13 @@ impl DbDockApp {
             true,
             owner,
         );
-        self.start_planned(OpKind::SaveSnapshot, id, commands);
+        if self
+            .start_planned(OpKind::SaveSnapshot, id, commands)
+            .is_none()
+        {
+            // Not started: the empty folder would look like a broken snapshot.
+            let _ = crate::snapshots::delete(&snapshot);
+        }
         self.refresh_snapshots();
     }
 
@@ -1811,13 +1877,21 @@ impl eframe::App for DbDockApp {
 }
 
 /// Loads the configuration. A broken file is kept as `config.toml.broken`
-/// and replaced by defaults so the app still starts.
-fn load_config(paths: &AppPaths, toasts: &mut Toasts) -> AppConfig {
+/// and replaced by defaults so the app still starts. Also returns the error
+/// if the file is still in its place and must not be overwritten.
+fn load_config(paths: &AppPaths, toasts: &mut Toasts) -> (AppConfig, Option<String>) {
     let file = paths.config_file();
     match AppConfig::load(&file) {
-        Ok(config) => config,
+        Ok(config) => (config, None),
         Err(e) => {
-            let backup = file.with_extension("toml.broken");
+            // Never over an earlier broken file.
+            let backup = (1..)
+                .map(|n| match n {
+                    1 => file.with_extension("toml.broken"),
+                    n => file.with_extension(format!("toml.broken-{n}")),
+                })
+                .find(|path| !path.exists())
+                .unwrap_or_else(|| file.with_extension("toml.broken"));
             let kept = std::fs::rename(&file, &backup).is_ok();
             toasts.error(if kept {
                 tf(
@@ -1827,7 +1901,7 @@ fn load_config(paths: &AppPaths, toasts: &mut Toasts) -> AppConfig {
             } else {
                 tf("app.config_broken", &[("error", &e)])
             });
-            AppConfig::default()
+            (AppConfig::default(), (!kept).then(|| e.to_string()))
         }
     }
 }
@@ -1909,6 +1983,9 @@ pub(crate) fn autostart_ids(
         .map(|db| db.id.clone())
         .collect()
 }
+
+#[cfg(test)]
+mod window_tests;
 
 #[cfg(test)]
 mod tests {

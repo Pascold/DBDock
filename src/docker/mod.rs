@@ -72,7 +72,13 @@ impl CommandOutput {
 /// install locations are tried when `PATH` does not contain Docker.
 pub fn docker_program() -> &'static Path {
     static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
-    PROGRAM.get_or_init(|| find_docker().unwrap_or_else(|| PathBuf::from("docker")))
+    PROGRAM.get_or_init(|| {
+        // Unit tests must never reach the containers of the developer.
+        if cfg!(test) && PROJECT == "dbdock" {
+            return PathBuf::from("no-docker-in-unit-tests");
+        }
+        find_docker().unwrap_or_else(|| PathBuf::from("docker"))
+    })
 }
 
 fn find_docker() -> Option<PathBuf> {

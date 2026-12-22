@@ -11,7 +11,13 @@ use crate::engines::EngineId;
 use crate::paths::AppPaths;
 
 /// Compose project name used for every command.
-pub const PROJECT: &str = "dbdock";
+///
+/// Tests against a real Docker are built with `DBDOCK_PROJECT` set to another
+/// name, so they never touch the containers and volumes of the user.
+pub const PROJECT: &str = match option_env!("DBDOCK_PROJECT") {
+    Some(name) => name,
+    None => "dbdock",
+};
 
 /// Profile of engines that must never start from a plain `docker compose up`
 /// (InterBase needs a registered license first).
