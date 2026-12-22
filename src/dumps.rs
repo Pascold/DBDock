@@ -282,7 +282,18 @@ fn import_script(db: &Database, ext: &str, target: &str, clean: bool) -> Option<
             let path = firebird::database_path(s);
             let pass = "-user SYSDBA -password \"$FIREBIRD_ROOT_PASSWORD\"";
             let run = if matches!(ext, "fbk" | "gbk") {
-                format!("{FB_BIN}/gbak -rep {pass} {target} localhost:{path}\n")
+                // The one who restores owns the database, and only the owner
+                // may create tables: so the user, as when the image created
+                // it. Into a new file first, as a failed `gbak -rep` leaves
+                // no database at all.
+                format!(
+                    "new={path}.restore\n\
+                     rm -f \"$new\"\n\
+                     {FB_BIN}/gbak -c -user \"$FIREBIRD_USER\" -password \"$FIREBIRD_PASSWORD\" \
+                     -role 'RDB$ADMIN' {target} \"localhost:$new\"\n\
+                     {FB_BIN}/gfix -shut full -force 0 {pass} localhost:{path}\n\
+                     mv \"$new\" {path}\n"
+                )
             } else {
                 format!("{FB_BIN}/isql -b -q {pass} -i {target} localhost:{path}\n")
             };
@@ -531,6 +542,22 @@ mod tests {
             None
         )
         .is_none());
+    }
+
+    #[test]
+    fn a_firebird_backup_is_restored_by_the_user_into_a_new_file() {
+        let db = Database::first(EngineId::Firebird);
+        let script = import_script(&db, "fbk", "/tmp/x.fbk", true).unwrap();
+        // The user has to own the database to create tables in it.
+        let restore = script
+            .lines()
+            .find(|l| l.contains("/gbak -c "))
+            .expect("a restore that does not replace the database");
+        assert!(restore.contains("-user \"$FIREBIRD_USER\""));
+        assert!(restore.contains("-role 'RDB$ADMIN'"));
+        assert!(!script.contains("-rep"));
+        let line = |text: &str| script.find(text).unwrap();
+        assert!(line("/gbak -c ") < line("/gfix -shut") && line("/gfix -shut") < line("mv "));
     }
 
     #[test]
