@@ -343,7 +343,8 @@ pub fn import(paths: &AppPaths, file: &Path, db: &Database) -> Result<String, Im
     let meta: Meta = {
         let mut entry = zip.by_name(META).map_err(|_| ImportError::NotASnapshot)?;
         let mut text = String::new();
-        std::io::Read::read_to_string(&mut entry, &mut text)
+        // The real file has a few lines.
+        std::io::Read::read_to_string(&mut std::io::Read::take(&mut entry, 64 * 1024), &mut text)
             .map_err(|_| ImportError::NotASnapshot)?;
         toml::from_str(&text).map_err(|_| ImportError::NotASnapshot)?
     };
@@ -459,7 +460,7 @@ pub fn save_commands(
             &[bind(&paths.sqlite_dir(&db.id), "/data", true), backup],
             &[("DB", &db.settings.database)],
             &format!(
-                "tar czf /backup/{SQLITE_ARCHIVE}.part -C /data \"$DB\" \
+                "tar czf /backup/{SQLITE_ARCHIVE}.part -C /data \"./$DB\" \
                  && mv /backup/{SQLITE_ARCHIVE}.part /backup/{SQLITE_ARCHIVE}{chown}"
             ),
         ));
@@ -509,6 +510,16 @@ pub fn restore_commands(
         ));
         return commands;
     }
+    // A damaged archive must be found before the data is deleted.
+    let check: Vec<String> = volumes_and_archives(db)
+        .iter()
+        .map(|(_, archive)| format!("tar tzf /backup/{archive} > /dev/null"))
+        .collect();
+    commands.push(helper(
+        std::slice::from_ref(&backup),
+        &[],
+        &check.join(" && "),
+    ));
     commands.push(compose(&compose_file, "stop", &services));
     // Creates the containers and labelled volumes after a reset.
     commands.push(compose(&compose_file, "create", &services));
@@ -564,10 +575,12 @@ pub(crate) fn helper(mounts: &[String], env: &[(&str, &str)], script: &str) -> V
 }
 
 pub(crate) fn bind(source: &Path, target: &str, read_only: bool) -> String {
-    let mut mount = format!(
-        "type=bind,source={},target={target}",
-        source.to_string_lossy()
-    );
+    let mut field = format!("source={}", source.to_string_lossy());
+    // Docker reads the value as CSV: a comma would start the next option.
+    if field.contains([',', '"']) {
+        field = format!("\"{}\"", field.replace('"', "\"\""));
+    }
+    let mut mount = format!("type=bind,{field},target={target}");
     if read_only {
         mount.push_str(",readonly");
     }
@@ -766,11 +779,59 @@ mod tests {
             .iter()
             .map(|c| display_command(c))
             .collect();
-        assert_eq!(commands.len(), 3);
-        assert!(commands[0].ends_with(" stop postgres"));
-        assert!(commands[1].ends_with(" create postgres"));
-        assert!(commands[2].contains("find /volume -mindepth 1 -delete"));
-        assert!(commands[2].contains("tar xzf /backup/postgres-data.tar.gz"));
+        assert_eq!(commands.len(), 4);
+        assert!(commands[0].contains("tar tzf /backup/postgres-data.tar.gz"));
+        assert!(commands[1].ends_with(" stop postgres"));
+        assert!(commands[2].ends_with(" create postgres"));
+        assert!(commands[3].contains("find /volume -mindepth 1 -delete"));
+        assert!(commands[3].contains("tar xzf /backup/postgres-data.tar.gz"));
+    }
+
+    #[test]
+    fn restore_checks_every_archive_before_it_deletes_anything() {
+        let paths = AppPaths::new("/x");
+        let db = Database::first(EngineId::MongoDb);
+        let snapshot = snapshot("/x/snapshots/mongodb/s", &db.settings.version);
+        let commands: Vec<String> = restore_commands(&paths, &db, &snapshot, true, None)
+            .iter()
+            .map(|c| display_command(c))
+            .collect();
+        let check = commands
+            .iter()
+            .position(|c| {
+                c.contains("tar tzf /backup/mongodb-data.tar.gz")
+                    && c.contains("tar tzf /backup/mongodb-config.tar.gz")
+            })
+            .expect("the archives are read first");
+        let stop = commands.iter().position(|c| c.contains(" stop ")).unwrap();
+        let delete = commands.iter().position(|c| c.contains("-delete")).unwrap();
+        assert!(check < stop && check < delete);
+    }
+
+    #[test]
+    fn folders_with_commas_and_quotes_stay_one_mount_field() {
+        assert_eq!(
+            bind(Path::new("/x/a"), "/data", true),
+            "type=bind,source=/x/a,target=/data,readonly"
+        );
+        assert_eq!(
+            bind(Path::new("/x/a,b"), "/data", false),
+            "type=bind,\"source=/x/a,b\",target=/data"
+        );
+        assert_eq!(
+            bind(Path::new("/x/a\"b"), "/data", false),
+            "type=bind,\"source=/x/a\"\"b\",target=/data"
+        );
+    }
+
+    #[test]
+    fn a_file_name_with_a_dash_is_not_an_option_of_tar() {
+        let paths = AppPaths::new("/x");
+        let mut db = Database::first(EngineId::Sqlite);
+        db.settings.database = "-x.db".into();
+        let snapshot = snapshot("/x/snapshots/sqlite/s", "3");
+        let save = save_commands(&paths, &db, &snapshot, false, false, None);
+        assert!(save[0].last().unwrap().contains("-C /data \"./$DB\""));
     }
 
     #[test]
