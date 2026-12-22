@@ -14,7 +14,7 @@ pub mod worker;
 use std::io::{BufRead as _, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::compose::{MANUAL_PROFILE, PROJECT};
@@ -148,26 +148,37 @@ pub fn compose_args(file: &Path, args: &[&str]) -> Vec<String> {
     all
 }
 
-/// Command line for the terminal of this system: arguments with spaces,
-/// quotes or shell operators (`&`, `|`, `$`, ...) are quoted, in double
+/// Command line for the terminal of this system: arguments with anything a
+/// shell could read (spaces, quotes, `&`, `#`, `~`, ...) are quoted, in double
 /// quotes for cmd.exe and single quotes for sh, so passwords and scripts
 /// reach Docker unchanged.
 pub fn shell_command(args: &[String]) -> String {
-    const SPECIAL: [char; 15] = [
-        ' ', '"', '\'', '&', '|', '<', '>', '^', '(', ')', '%', '!', '$', ';', '*',
-    ];
     std::iter::once("docker".to_owned())
-        .chain(args.iter().map(|a| {
-            if !a.is_empty() && !a.contains(SPECIAL) {
-                a.clone()
-            } else if cfg!(windows) {
-                format!("\"{}\"", a.replace('"', "\\\""))
-            } else {
-                format!("'{}'", a.replace('\'', "'\\''"))
-            }
-        }))
+        .chain(args.iter().map(|a| quote_arg(a, cfg!(windows))))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// `arg` as one word for cmd.exe (`windows`) or sh.
+fn quote_arg(arg: &str, windows: bool) -> String {
+    // zsh, the default on macOS, expands a leading `=`.
+    let plain = !arg.is_empty()
+        && !arg.starts_with('=')
+        && arg.chars().all(|c| {
+            c.is_alphanumeric()
+                || matches!(c, '-' | '_' | '.' | '/' | ':' | ',' | '=' | '+' | '@')
+                || (windows && c == '\\')
+        });
+    if plain {
+        arg.to_owned()
+    } else if windows {
+        // cmd.exe replaces `%NAME%` also between quotes, so `%` goes outside
+        // of them with a caret.
+        let quoted = arg.replace('"', "\\\"").replace('%', "\"^%\"");
+        format!("\"{quoted}\"")
+    } else {
+        format!("'{}'", arg.replace('\'', "'\\''"))
+    }
 }
 
 /// Printable command line (for logs and the "copy command" buttons).
@@ -186,16 +197,21 @@ pub fn display_command(args: &[String]) -> String {
 
 /// Runs `docker <args>` and waits at most `timeout`.
 pub fn run(args: &[String], timeout: Duration) -> std::io::Result<CommandOutput> {
-    let mut child = docker_command()
-        .args(args)
+    let mut command = docker_command();
+    command.args(args);
+    run_command(command, timeout)
+}
+
+fn run_command(mut command: Command, timeout: Duration) -> std::io::Result<CommandOutput> {
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
 
     // Drain both pipes on threads so a chatty command cannot block on a full
     // pipe while we wait for it.
-    let stdout = child.stdout.take().map(read_to_string_thread);
-    let stderr = child.stderr.take().map(read_to_string_thread);
+    let stdout = child.stdout.take().map(PipeReader::start);
+    let stderr = child.stderr.take().map(PipeReader::start);
 
     let deadline = Instant::now() + timeout;
     let status = loop {
@@ -211,11 +227,13 @@ pub fn run(args: &[String], timeout: Duration) -> std::io::Result<CommandOutput>
         std::thread::sleep(Duration::from_millis(25));
     };
 
-    let join = |handle: Option<std::thread::JoinHandle<String>>| {
-        handle.and_then(|h| h.join().ok()).unwrap_or_default()
+    // After a timeout the Compose plugin that `docker` started may live on and
+    // keep the pipes open, so only take what has arrived.
+    let text = |reader: Option<PipeReader>| {
+        reader.map_or_else(String::new, |r| r.finish(status.is_some()))
     };
-    let stdout = join(stdout);
-    let mut stderr = join(stderr);
+    let stdout = text(stdout);
+    let mut stderr = text(stderr);
     if status.is_none() {
         stderr.push_str(&format!("\ntimed out after {} s", timeout.as_secs()));
     }
@@ -232,9 +250,16 @@ pub fn run_streaming(
     args: &[String],
     on_line: impl Fn(String) + Send + Sync + 'static,
 ) -> std::io::Result<bool> {
-    let mut child = docker_command()
-        .args(args)
-        .env("COMPOSE_PROGRESS", "plain")
+    let mut command = docker_command();
+    command.args(args).env("COMPOSE_PROGRESS", "plain");
+    stream_command(command, on_line)
+}
+
+fn stream_command(
+    mut command: Command,
+    on_line: impl Fn(String) + Send + Sync + 'static,
+) -> std::io::Result<bool> {
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
@@ -255,7 +280,13 @@ pub fn run_streaming(
     .map(|reader| {
         let on_line = std::sync::Arc::clone(&on_line);
         std::thread::spawn(move || {
-            for line in BufReader::new(reader).lines().map_while(Result::ok) {
+            // Not `lines()`: scripts and dumps may print text that is not
+            // UTF-8, and reading must go on or the command could not write.
+            let mut reader = BufReader::new(reader);
+            let mut bytes = Vec::new();
+            while reader.read_until(b'\n', &mut bytes).is_ok_and(|n| n > 0) {
+                let line = String::from_utf8_lossy(&bytes).into_owned();
+                bytes.clear();
                 // Progress output may use carriage returns to redraw a line.
                 if let Some(last) = line.rsplit('\r').find(|part| !part.trim().is_empty()) {
                     on_line(last.trim_end().to_owned());
@@ -272,14 +303,41 @@ pub fn run_streaming(
     Ok(status.success())
 }
 
-fn read_to_string_thread(
-    mut reader: impl Read + Send + 'static,
-) -> std::thread::JoinHandle<String> {
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = reader.read_to_end(&mut bytes);
+/// Reads a pipe on its own thread.
+struct PipeReader {
+    bytes: Arc<Mutex<Vec<u8>>>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl PipeReader {
+    fn start(mut reader: impl Read + Send + 'static) -> Self {
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&bytes);
+        let thread = std::thread::spawn(move || {
+            let mut buffer = [0; 8192];
+            loop {
+                match reader.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(n) => sink
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .extend_from_slice(&buffer[..n]),
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+        });
+        Self { bytes, thread }
+    }
+
+    /// The text read: all of it with `wait`, otherwise what is there now.
+    fn finish(self, wait: bool) -> String {
+        if wait {
+            let _ = self.thread.join();
+        }
+        let bytes = self.bytes.lock().unwrap_or_else(PoisonError::into_inner);
         String::from_utf8_lossy(&bytes).into_owned()
-    })
+    }
 }
 
 /// Checks that the Docker CLI, the daemon and the Compose plugin work.
@@ -337,6 +395,78 @@ mod tests {
             "docker compose -p dbdock -f /x/docker-compose.yml --profile interbase \
              --ansi never up -d postgres"
         );
+    }
+
+    /// A shell command, for trying the runners without Docker.
+    fn shell(windows: &str, unix: &str) -> Command {
+        if cfg!(windows) {
+            let mut command = Command::new("cmd");
+            command.args(["/D", "/C", windows]);
+            command
+        } else {
+            let mut command = Command::new("sh");
+            command.args(["-c", unix]);
+            command
+        }
+    }
+
+    #[test]
+    fn a_timeout_does_not_wait_for_children_that_keep_the_pipes() {
+        // As `docker`, which starts the Compose plugin: killing the parent
+        // leaves the child with the output pipes open.
+        let command = shell(
+            "echo first& ping -n 9 127.0.0.1",
+            "echo first; sleep 8; echo late",
+        );
+        let started = Instant::now();
+        let out = run_command(command, Duration::from_secs(1)).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(5), "hung");
+        assert!(!out.success);
+        assert!(out.stdout.contains("first"), "{:?}", out.stdout);
+        assert!(out.stderr.contains("timed out after 1 s"));
+    }
+
+    #[test]
+    fn output_that_is_not_utf8_does_not_end_the_stream() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("out.txt");
+        std::fs::write(&file, b"one\nza\xBF\xF3\xB3\xE6\r\ntwo\n").unwrap();
+        let mut command = shell("type out.txt", "cat out.txt");
+        command.current_dir(dir.path());
+        let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = std::sync::Arc::clone(&lines);
+        let ok = stream_command(command, move |line| sink.lock().unwrap().push(line)).unwrap();
+        assert!(ok);
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert_eq!(lines[0], "one");
+        assert!(lines[1].starts_with("za"));
+        assert_eq!(lines[2], "two");
+    }
+
+    #[test]
+    fn shell_commands_quote_everything_the_shell_reads() {
+        let quoted = |arg: &str, windows| quote_arg(arg, windows);
+        for plain in [
+            "compose",
+            "/home/u/docker-compose.yml",
+            "C:\\x\\a.yml",
+            "A=b,c:d@e+f",
+        ] {
+            assert_eq!(quoted(plain, true), plain);
+        }
+        assert_eq!(quoted("/home/u/a.yml", false), "/home/u/a.yml");
+        // A comment, home folder, patterns and line breaks in sh.
+        for special in [
+            "#pass", "~", "a[bc]", "a?", "{a,b}", "a\tb", "a\nb", "C:\\x", "", "=ls",
+        ] {
+            assert_eq!(quoted(special, false), format!("'{special}'"));
+        }
+        assert_eq!(quoted("it's", false), "'it'\\''s'");
+        assert_eq!(quoted("a&b", true), "\"a&b\"");
+        assert_eq!(quoted("a\"b", true), "\"a\\\"b\"");
+        // cmd.exe replaces %PATH% also between quotes.
+        assert_eq!(quoted("x%PATH%", true), "\"x\"^%\"PATH\"^%\"\"");
     }
 
     #[test]

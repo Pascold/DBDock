@@ -4,7 +4,7 @@ use egui::{Align2, RichText};
 
 use super::theme::WARNING_COLOR;
 use crate::app::{Action, DbDockApp};
-use crate::docker::{compose_args, display_command};
+use crate::docker::{compose_args, shell_command};
 use crate::engines::interbase::{database_path, ISQL, LICENSE_MANAGER};
 use crate::engines::EngineId;
 use crate::i18n::t;
@@ -21,7 +21,7 @@ impl DbDockApp {
     /// can ask for the serial number.
     pub(crate) fn interbase_register_command(&self) -> String {
         let service = self.interbase().map_or("interbase", |db| db.service());
-        display_command(&compose_args(
+        shell_command(&compose_args(
             &self.paths.compose_file(),
             // The service command exits without a license, so the license
             // manager is started explicitly.
@@ -34,7 +34,7 @@ impl DbDockApp {
         let db = self.interbase();
         let password = db.map_or("", |db| db.settings.admin_password.as_str());
         let service = db.map_or("interbase", |db| db.service());
-        display_command(&compose_args(
+        shell_command(&compose_args(
             &self.paths.compose_file(),
             &[
                 "exec",
