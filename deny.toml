@@ -1,0 +1,42 @@
+# Rules for the dependencies, checked in CI: cargo deny check
+# https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+# The targets of .github/workflows/release.yml.
+targets = [
+  "x86_64-pc-windows-msvc",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-apple-darwin",
+  "aarch64-apple-darwin",
+]
+
+[licenses]
+# Tests are not part of the released programs.
+include-dev = false
+# Licenses that allow DBDock to ship under MIT OR Apache-2.0. Before you add
+# one, check what it asks of a program that contains the code.
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  "OFL-1.1",
+  "Ubuntu-font-1.0",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+]
+# MPL-2.0 covers the files of the crate only. THIRD-PARTY-NOTICES.txt names
+# where to get them.
+exceptions = [{ crate = "option-ext", allow = ["MPL-2.0"] }]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

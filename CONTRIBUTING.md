@@ -84,6 +84,20 @@ DBDOCK_PROJECT=dbdock-test cargo test -- --ignored with_docker
   script in `assets/seed/` and compose snapshot coverage.
 - Update `CHANGELOG.md` under *Unreleased* for user-visible changes.
 
+## Licenses of the dependencies
+
+`deny.toml` lists the licenses that DBDock accepts, and CI checks every
+dependency against it. To check a new dependency on your computer:
+
+```sh
+cargo deny check                 # requires `cargo install cargo-deny`
+cargo run --example notices      # rewrites THIRD-PARTY-NOTICES.txt
+```
+
+Commit the new `THIRD-PARTY-NOTICES.txt` when you add or remove a dependency.
+Plain version updates can wait: a release writes the file anew before it is
+built.
+
 ## Updating the screenshot
 
 `docs/screenshot.png` is shown at the top of both READMEs. To replace it, run
@@ -96,7 +110,7 @@ the window at about 1000 × 740 pixels and save it under the same name
 1. Move the *Unreleased* entries in `CHANGELOG.md` to a new version section
    and bump `version` in `Cargo.toml`.
 2. Commit, then tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-3. The `release` workflow builds all platforms, attaches SHA-256 checksums
+3. The `release` workflow builds all platforms, adds the license texts, attaches SHA-256 checksums
    and publishes the GitHub release with the changelog section as notes.
 
 ## License

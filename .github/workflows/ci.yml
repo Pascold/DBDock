@@ -58,6 +58,15 @@ jobs:
           docker compose version
           cargo test --locked --test compose_config -- --ignored
 
+  licenses:
+    name: Licenses of the dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check bans licenses sources
+
   msrv:
     name: Oldest supported Rust (1.95)
     runs-on: ubuntu-latest
