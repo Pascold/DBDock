@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-23
+
 ### Added
 
 - Starting a database whose port another program uses asks what to do and
@@ -27,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The setting that lets other computers in the network connect to InterBase
   says that the license of the Developer Edition does not allow it.
 - The documentation says what connects to the internet, see
-  [PRIVACY.md](PRIVACY.md). It wrongly said that nothing but the update check
+  [PRIVACY.md](https://github.com/Pascold/DBDock/blob/main/PRIVACY.md). It wrongly said that nothing but the update check
   leaves the computer.
 
 ### Fixed
@@ -456,7 +458,8 @@ old versions, and clearer InterBase license handling.
 - Release builds for Windows x86_64, Linux x86_64 and macOS (x86_64, aarch64)
   with SHA-256 checksums.
 
-[Unreleased]: https://github.com/Pascold/DBDock/compare/v0.4.4...HEAD
+[Unreleased]: https://github.com/Pascold/DBDock/compare/v0.4.5...HEAD
+[0.4.5]: https://github.com/Pascold/DBDock/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/Pascold/DBDock/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/Pascold/DBDock/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/Pascold/DBDock/compare/v0.4.1...v0.4.2
