@@ -5,6 +5,9 @@
 *.bat text eol=crlf
 *.cmd text eol=crlf
 
+# Written by `cargo run --example notices`
+THIRD-PARTY-NOTICES.txt linguist-generated
+
 # Binary files
 *.png  binary
 *.ico  binary

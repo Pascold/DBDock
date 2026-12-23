@@ -137,6 +137,8 @@ pub enum Action {
     OpenImages,
     /// Remove these images (`postgres:16`).
     RemoveImages(Vec<String>),
+    /// Open the licenses of DBDock and the libraries in it.
+    OpenLicenses,
     /// Open the window to add a database.
     OpenAddDatabase,
     /// Add a database of this engine (with the given version and name).
@@ -196,6 +198,7 @@ pub struct DbDockApp {
     pub(crate) confirm_reset: Option<DbId>,
     /// Databases not started because something listens on their port.
     pub(crate) port_window: Option<crate::ui::ports::PortWindow>,
+    pub(crate) licenses_window: bool,
     /// Asks about the license terms of SQL Server before it may start.
     pub(crate) terms_window: Option<TermsWindow>,
     pub(crate) add_window: Option<crate::ui::databases::AddDatabase>,
@@ -302,6 +305,7 @@ impl DbDockApp {
             images_window: None,
             confirm_reset: None,
             port_window: None,
+            licenses_window: false,
             terms_window: None,
             add_window: None,
             setup_window: None,
@@ -696,6 +700,7 @@ impl DbDockApp {
             return;
         }
         match action {
+            Action::OpenLicenses => self.licenses_window = true,
             Action::AcceptMssqlTerms => self.accept_mssql_terms(ctx),
             Action::Op(kind, engines) => self.start_checked(kind, engines),
             Action::StartOnFreePorts(kind, busy) => self.start_on_free_ports(kind, &busy),
@@ -1966,6 +1971,7 @@ impl eframe::App for DbDockApp {
         self.terms_window_ui(&ctx, &mut actions);
         self.interbase_wizard_ui(&ctx, &mut actions);
         self.output_window_ui(&ctx);
+        self.licenses_window_ui(&ctx);
         self.toasts.show(&ctx, &mut actions);
 
         for action in actions {

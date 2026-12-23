@@ -6,6 +6,7 @@ pub mod docker_missing;
 pub mod dumps;
 pub mod images;
 pub mod interbase;
+pub mod licenses;
 pub mod ports;
 pub mod settings;
 pub mod setup;
@@ -300,6 +301,9 @@ impl DbDockApp {
                 );
                 ui.hyperlink_to(t("footer.discussions"), format!("{REPOSITORY}/discussions"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.link(t("licenses.title")).clicked() {
+                        actions.push(Action::OpenLicenses);
+                    }
                     ui.label(RichText::new(t("footer.license")).weak());
                     ui.separator();
                     let mut check = self.config.check_updates;

@@ -313,6 +313,10 @@ use_all = "Use the free ports and start"
 anyway = "Start anyway"
 anyway_hint = "Keep the port, for example after you closed the other program"
 
+[licenses]
+title = "Licenses"
+text = "DBDock and the libraries and fonts compiled into it:"
+
 [terms]
 title = "SQL Server: Microsoft's license terms"
 text = "SQL Server is not part of DBDock. Docker downloads it from Microsoft, and Microsoft's license terms apply to it. It starts only after you accept them."

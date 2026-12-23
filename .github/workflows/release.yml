@@ -17,8 +17,41 @@ env:
   TAG: ${{ github.event.inputs.tag || github.ref_name }}
 
 jobs:
+  # The licenses of everything in the programs, for the versions of this
+  # release. Each download gets them, and they are a release file too.
+  notices:
+    name: Third-party notices
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxkbcommon-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Write the notices
+        run: |
+          cargo run --locked --example notices
+          mkdir dist
+          asset="dbdock-$TAG-THIRD-PARTY-NOTICES.txt"
+          cp THIRD-PARTY-NOTICES.txt "dist/$asset"
+          (cd dist && sha256sum "$asset" > "$asset.sha256")
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: notices
+          path: dist/*
+          if-no-files-found: error
+
   build:
     name: Build ${{ matrix.name }}
+    needs: notices
     strategy:
       fail-fast: false
       matrix:
@@ -60,6 +93,15 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: notices
+          path: notices
+
+      - name: Use the notices of this release
+        shell: bash
+        run: cp "notices/dbdock-$TAG-THIRD-PARTY-NOTICES.txt" THIRD-PARTY-NOTICES.txt
+
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }}
 
@@ -79,7 +121,8 @@ jobs:
           name="dbdock-$TAG-${{ matrix.name }}"
           mkdir -p "dist/$name"
           cp "target/${{ matrix.target }}/release/dbdock" "dist/$name/"
-          cp README.md LICENSE-MIT LICENSE-APACHE CHANGELOG.md "dist/$name/"
+          cp README.md LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.txt CHANGELOG.md \
+            "dist/$name/"
           (cd dist && tar czf "$name.tar.gz" "$name" && rm -r "$name")
           (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
 
@@ -94,6 +137,7 @@ jobs:
   # joined into one universal DBDock.app, packed into a .dmg.
   build-macos:
     name: Build macOS (x86_64, aarch64, .app, .dmg)
+    needs: notices
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -116,6 +160,15 @@ jobs:
         with:
           key: macos-universal
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: notices
+          path: notices
+
+      - name: Use the notices of this release
+        shell: bash
+        run: cp "notices/dbdock-$TAG-THIRD-PARTY-NOTICES.txt" THIRD-PARTY-NOTICES.txt
+
       - name: Build
         run: |
           cargo build --release --locked --target x86_64-apple-darwin
@@ -128,7 +181,8 @@ jobs:
             name="dbdock-$TAG-macos-$arch"
             mkdir -p "dist/$name"
             cp "target/$arch-apple-darwin/release/dbdock" "dist/$name/"
-            cp README.md LICENSE-MIT LICENSE-APACHE CHANGELOG.md "dist/$name/"
+            cp README.md LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.txt CHANGELOG.md \
+            "dist/$name/"
             (cd dist && tar czf "$name.tar.gz" "$name" && rm -r "$name")
             (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
           done
@@ -184,6 +238,8 @@ jobs:
           mkdir -p "$staging"
           cp -R "$app" "$staging/"
           ln -s /Applications "$staging/Applications"
+          mkdir "$staging/Licenses"
+          cp LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.txt "$staging/Licenses/"
           dmg="dbdock-$TAG-macos-universal.dmg"
           hdiutil create -volname "DBDock" -srcfolder "$staging" -ov -format UDZO "dist/$dmg"
           (cd dist && shasum -a 256 "$dmg" > "$dmg.sha256")

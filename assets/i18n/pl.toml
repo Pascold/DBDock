@@ -313,6 +313,10 @@ use_all = "Użyj wolnych portów i uruchom"
 anyway = "Uruchom mimo to"
 anyway_hint = "Zostaw ten port, na przykład gdy inny program jest już zamknięty"
 
+[licenses]
+title = "Licencje"
+text = "DBDock oraz biblioteki i czcionki wbudowane w program:"
+
 [terms]
 title = "SQL Server: warunki licencji Microsoftu"
 text = "SQL Server nie jest częścią DBDock. Docker pobiera go od Microsoftu i obowiązują go warunki licencji Microsoftu. Uruchomi się dopiero, gdy je zaakceptujesz."

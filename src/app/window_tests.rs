@@ -435,6 +435,15 @@ fn a_file_that_is_no_database_setup_adds_nothing() {
     }
 }
 
+#[test]
+fn the_footer_opens_the_licenses() {
+    let _turn = turn();
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = window_with(dir.path(), &config_with(&[EngineId::Redis]));
+    click(&mut harness, "Licenses");
+    harness.get_by_label_contains("Copyright (c) 2026");
+}
+
 /// A SQL Server container that runs.
 fn running_mssql() -> ContainerState {
     serde_json::from_str(

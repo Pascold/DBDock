@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   right away.
 - **Logs** have a text filter and an **Errors only** switch. **Copy** copies
   the lines shown.
+- **Licenses** at the bottom of the window shows the licenses of DBDock and of
+  the libraries and fonts in it. Every download contains them, and each release
+  has them as a file of their own.
 
 ### Changed
 
