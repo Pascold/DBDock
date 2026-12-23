@@ -363,6 +363,78 @@ fn every_window_opens_in_both_languages_at_any_size() {
     i18n::set_language(Language::En);
 }
 
+#[test]
+fn a_taken_port_is_offered_another_one() {
+    let _turn = turn();
+    let dir = tempfile::tempdir().unwrap();
+    // Another program on the port.
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let taken = listener.local_addr().unwrap().port();
+    let mut config = config_with(&[EngineId::Redis]);
+    config.databases[0].settings.port = taken;
+    let mut harness = window_with(dir.path(), &config);
+    click(&mut harness, "Start all enabled");
+    assert!(harness.state().operations.is_empty(), "started anyway");
+    let offer = harness.state().port_window.as_ref().unwrap().busy[0]
+        .offer
+        .unwrap();
+    assert_ne!(offer, taken);
+    click(&mut harness, &tf("ports.use_one", &[("port", &offer)]));
+    assert_eq!(harness.state().operations.len(), 1);
+    let saved = AppConfig::load(&dir.path().join("config.toml")).unwrap();
+    assert_eq!(saved.databases[0].settings.port, offer);
+}
+
+#[test]
+fn databases_are_duplicated_moved_disabled_and_grouped() {
+    let _turn = turn();
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = config_with(&[EngineId::Postgres, EngineId::Redis]);
+    config.databases[1].group = "shop".into();
+    let mut harness = window_with(dir.path(), &config);
+    let ctx = harness.ctx.clone();
+    for action in [
+        Action::DuplicateDatabase("redis".into()),
+        Action::MoveDatabase("redis".into(), -1),
+        Action::SetEnabled("postgres".into(), false),
+    ] {
+        harness.state_mut().apply(&ctx, action);
+    }
+    harness.run_steps(3);
+    let saved = AppConfig::load(&dir.path().join("config.toml")).unwrap();
+    assert_eq!(saved.databases[0].id, "redis");
+    assert!(!saved.database("postgres").unwrap().settings.enabled);
+    let copy = saved.database("redis-2").unwrap();
+    assert_eq!(copy.group, "shop");
+    assert_ne!(
+        copy.settings.port,
+        saved.database("redis").unwrap().settings.port
+    );
+    // The filter hides the other databases.
+    let postgres = saved.database("postgres").unwrap().name.clone();
+    assert!(harness.query_by_label(&postgres).is_some());
+    harness.state_mut().group_filter = Some("shop".into());
+    harness.run_steps(3);
+    assert!(harness.query_by_label(&postgres).is_none());
+}
+
+#[test]
+fn a_file_that_is_no_database_setup_adds_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, bytes) in [
+        ("empty.toml", &b""[..]),
+        ("broken.toml", b"x = ["),
+        ("binary.toml", b"\xff\x00\xfe"),
+    ] {
+        let file = dir.path().join(name);
+        std::fs::write(&file, bytes).unwrap();
+        assert!(
+            crate::setup::read(&file).map_or(true, |entries| entries.is_empty()),
+            "{name}"
+        );
+    }
+}
+
 /// Against a real Docker, in a project of its own:
 /// `DBDOCK_PROJECT=dbdock-test cargo test -- --ignored with_docker`.
 mod with_docker {
