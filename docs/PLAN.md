@@ -36,11 +36,14 @@ src/
     settings.rs      settings window and validation messages
     windows.rs       connection, logs and reset confirmation windows
     interbase.rs     InterBase license wizard
+    terms.rs         consent to the license terms of SQL Server
+    licenses.rs      licenses of DBDock and the libraries in it
     docker_missing.rs, toasts.rs, theme.rs
 assets/
   i18n/en.toml pl.toml
   seed/<engine>.sql, mssql-init.sql
   icon/dbdock.svg (source), dbdock.png, dbdock-512.png, dbdock.ico
+examples/notices.rs       writes THIRD-PARTY-NOTICES.txt
 tests/compose_config.rs   `docker compose config -q` (ignored without Docker)
 ```
 

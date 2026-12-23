@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before. Until then an exported compose file does not accept them either.
 - The setting that lets other computers in the network connect to InterBase
   says that the license of the Developer Edition does not allow it.
+- The documentation says what connects to the internet, see
+  [PRIVACY.md](PRIVACY.md). It wrongly said that nothing but the update check
+  leaves the computer.
 
 ### Fixed
 

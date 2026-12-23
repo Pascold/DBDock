@@ -111,10 +111,11 @@ masz go zainstalowanego.
 - **Obrazy**: zobacz obrazy Dockera baz razem z rozmiarem i usuń wersje,
   których DBDock już nie używa.
 - **Informacja o aktualizacji**: czerwony znacznik „Nieaktualna wersja” na
-  dolnym pasku prowadzi do najnowszego wydania. DBDock wysyła w tym celu
-  jedno anonimowe zapytanie do publicznego API GitHuba przy starcie i raz na
-  dobę, gdy jest otwarty (można to wyłączyć polem „Sprawdzaj aktualizacje” na
-  dolnym pasku); nic więcej nie opuszcza Twojego komputera.
+  dolnym pasku prowadzi do najnowszego wydania. DBDock pyta w tym celu
+  publiczne API GitHuba przy starcie i raz na dobę, gdy jest otwarty (można to
+  wyłączyć polem „Sprawdzaj aktualizacje” na dolnym pasku). Sam DBDock nie
+  wysyła nic więcej; Docker i bazy mają własne połączenia, zobacz
+  [PRIVACY.pl.md](PRIVACY.pl.md).
 - Interfejs po polsku i angielsku, jasny i ciemny motyw, bez instalatora.
 
 ## Obsługiwane bazy
@@ -139,7 +140,11 @@ automatycznie.
 
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) na
   Windows i macOS albo [Docker Engine](https://docs.docker.com/engine/install/)
-  z wtyczką Compose (`docker compose`) na Linuksie.
+  z wtyczką Compose (`docker compose`) na Linuksie. Docker Desktop ma własną
+  [licencję](https://docs.docker.com/subscription-billing/desktop-license/): jest
+  darmowy do użytku osobistego, edukacji, niekomercyjnych projektów open source
+  i dla firm, które mają mniej niż 250 pracowników i mniej niż 10 mln USD
+  rocznych przychodów; pozostali potrzebują płatnej subskrypcji.
 - Miejsce na dysku na obrazy (sam SQL Server to około 1,5 GB).
 
 DBDock sprawdza Dockera przy starcie i wyjaśnia, czego brakuje.
@@ -209,8 +214,9 @@ danych, więc po ich zmianie wybierz **Zastosuj i zresetuj dane**.
 | Linux | `~/.config/dbdock` |
 
 Zawiera `config.toml`, `window.ron` (rozmiar i pozycja okna), wygenerowany
-`docker-compose.yml`, skrypty seed i folder
-`sqlite`. Otwiera go **Otwórz folder danych** w menu ⋮ na górnym pasku.
+`docker-compose.yml` i foldery: `seed` (dane testowe), `init` (to, co wykonuje
+się przy tworzeniu danych), `scripts`, `snapshots` (kopie), `dumps` (z
+przenoszenia danych na nową wersję) i `sqlite`. Otwiera go **Otwórz folder danych** w menu ⋮ na górnym pasku.
 Zmienna środowiskowa `DBDOCK_HOME` pozwala użyć innego folderu. Kontenery
 i wolumeny z danymi są te same: każdy folder używa projektu Dockera `dbdock`.
 
@@ -229,6 +235,12 @@ docker compose -f dbdock-docker-compose.yml up -d
 ```
 
 InterBase jest w osobnym profilu i startuje tylko z `--profile interbase`.
+
+Jeśli w pliku jest SQL Server, `ACCEPT_EULA` mówi, czy
+[warunki licencji Microsoftu](https://aka.ms/useterms) zostały zaakceptowane
+w DBDock. Gdy nie ma tam wartości, SQL Server wystartuje tylko ze zmienną
+środowiskową `ACCEPT_EULA` równą `Y`. Każdy, komu dasz ten plik, musi sam
+zaakceptować warunki.
 
 ## Połączenie z aplikacji
 
@@ -254,6 +266,15 @@ Dla ustawień domyślnych:
 Okno **Połączenie** pokazuje te wartości dla bieżących ustawień, a znaki
 specjalne w hasłach są tam, gdzie trzeba, zakodowane w URL.
 
+## Warunki licencji SQL Server
+
+SQL Server należy do Microsoftu i jest pobierany z jego rejestru na warunkach
+licencji Microsoftu. Przed pierwszym startem DBDock pokazuje okno z linkami do
+nich i żaden SQL Server nie wystartuje, dopóki ich nie zaakceptujesz. DBDock
+uruchamia **edycję Developer**: jest darmowa, ale tylko do programowania
+i testów, a nie do użytku produkcyjnego, i wysyła do Microsoftu dane o użyciu
+i dane diagnostyczne.
+
 ## Licencja InterBase
 
 > **Obsługa InterBase jest eksperymentalna.** Bez licencji DBDock działa tak,
@@ -267,7 +288,9 @@ specjalne w hasłach są tam, gdzie trzeba, zakodowane w URL.
 
 InterBase to komercyjne oprogramowanie firmy Embarcadero. Oficjalny obraz
 `radstudio/interbase` wymaga licencji; do testów wystarczy darmowa
-**Developer Edition**. Dlatego InterBase jest domyślnie wyłączony, a jego
+**Developer Edition**. Pozwala ona na programy klienckie tylko na tym samym
+komputerze co serwer, więc nie włączaj dla InterBase **Dostępu z sieci**.
+InterBase jest domyślnie wyłączony, a jego
 karta oferuje **Skonfiguruj licencję…** — krótki kreator, który:
 
 1. prowadzi do [rejestracji Developer Edition](https://www.embarcadero.com/products/interbase/start-for-free)
@@ -372,6 +395,20 @@ Do wyboru jedna z licencji:
 - Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
 - licencja MIT ([LICENSE-MIT](LICENSE-MIT))
 
-DBDock jedynie zarządza oficjalnymi obrazami baz danych; każda baza ma własną
-licencję (SQL Server Developer Edition i InterBase Developer Edition są
-darmowe wyłącznie do celów deweloperskich i testowych).
+Program zawiera też biblioteki i czcionki na ich własnych licencjach, zobacz
+[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) albo **Licencje** na dole
+okna.
+
+Bazy danych nie są częścią DBDock. Docker pobiera ich obrazy od wydawców,
+a każda ma własną licencję. SQL Server Developer i InterBase Developer Edition
+są darmowe wyłącznie do programowania i testów.
+
+## Znaki towarowe
+
+DBDock jest niezależnym projektem. Nie jest powiązany z firmą Docker, Inc. ani
+z producentami baz danych, nie jest też przez nich wspierany ani sponsorowany.
+Ich nazwy mówią tylko o tym, z czym DBDock współpracuje. Docker i logo Docker
+są znakami towarowymi lub zastrzeżonymi znakami towarowymi Docker, Inc.
+w Stanach Zjednoczonych i/lub innych krajach. Redis jest zastrzeżonym znakiem
+towarowym Redis Ltd. Wszelkie prawa do niego należą do Redis Ltd. Pozostałe
+znaki towarowe należą do ich właścicieli.
