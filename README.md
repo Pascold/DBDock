@@ -183,8 +183,8 @@ gh attestation verify dbdock-vX.Y.Z-windows-x86_64.exe --repo Pascold/DBDock
 1. Start Docker, then DBDock. The green **Docker** light shows it is ready.
 2. Click **Start** on a card (or **Start all enabled**). The first start
    downloads the image; click the spinner to watch the progress.
-3. When the card says **Healthy**, open **Connection** or click **Copy** to
-   copy the connection string.
+3. When the card says **Healthy**, open **Connection**, or pick **Copy the
+   connection string** in the card's ⋮ menu.
 4. **Stop** keeps the data, **Reset data** deletes it (after a confirmation),
    **Logs** shows the database output.
 5. **Enabled** in a card's ⋮ menu includes or leaves out a database for
@@ -205,7 +205,9 @@ is created, so after changing them choose **Apply and reset data**.
 It contains `config.toml`, `window.ron` (window size and position), the
 generated `docker-compose.yml`, the seed
 scripts and the `sqlite` folder. **Open data folder** in the ⋮ menu of the top bar opens it.
-Set the environment variable `DBDOCK_HOME` to use another folder.
+Set the environment variable `DBDOCK_HOME` to use another folder. The
+containers and data volumes stay the same: every folder uses the Docker
+project `dbdock`.
 
 > **Passwords are stored in plain text** in `config.toml` and
 > `docker-compose.yml`. DBDock is meant for local test databases; never use

@@ -189,8 +189,8 @@ gh attestation verify dbdock-vX.Y.Z-windows-x86_64.exe --repo Pascold/DBDock
    gotowość.
 2. Kliknij **Uruchom** na karcie (albo **Uruchom włączone**). Pierwszy start
    pobiera obraz; kliknij spinner, żeby zobaczyć postęp.
-3. Gdy karta pokazuje **Gotowa**, otwórz **Połączenie** albo kliknij
-   **Kopiuj**, żeby skopiować connection string.
+3. Gdy karta pokazuje **Gotowa**, otwórz **Połączenie** albo wybierz
+   **Kopiuj connection string** w menu ⋮ karty.
 4. **Zatrzymaj** zachowuje dane, **Resetuj dane** je usuwa (po
    potwierdzeniu), **Logi** pokazują wyjście bazy.
 5. **Włączona** w menu ⋮ karty włącza lub wyłącza bazę dla **Uruchom
@@ -211,7 +211,8 @@ danych, więc po ich zmianie wybierz **Zastosuj i zresetuj dane**.
 Zawiera `config.toml`, `window.ron` (rozmiar i pozycja okna), wygenerowany
 `docker-compose.yml`, skrypty seed i folder
 `sqlite`. Otwiera go **Otwórz folder danych** w menu ⋮ na górnym pasku.
-Zmienna środowiskowa `DBDOCK_HOME` pozwala użyć innego folderu.
+Zmienna środowiskowa `DBDOCK_HOME` pozwala użyć innego folderu. Kontenery
+i wolumeny z danymi są te same: każdy folder używa projektu Dockera `dbdock`.
 
 > **Hasła są zapisywane jawnym tekstem** w `config.toml` i
 > `docker-compose.yml`. DBDock służy do lokalnych baz testowych; nigdy nie

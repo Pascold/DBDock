@@ -35,8 +35,11 @@ Set `DBDOCK_HOME` to a scratch folder to keep your real configuration out of
 the way while developing:
 
 ```sh
-DBDOCK_HOME=/tmp/dbdock-dev cargo run
+DBDOCK_HOME=/tmp/dbdock-dev DBDOCK_PROJECT=dbdock-dev cargo run
 ```
+
+`DBDOCK_PROJECT` is read when DBDock is built and names the Docker project. Without
+it the build works on the same containers and volumes as the DBDock you use.
 
 ## Before you open a pull request
 
@@ -52,8 +55,15 @@ If you changed the compose generator, also run the Docker-backed test and
 review the snapshot changes:
 
 ```sh
-cargo test -- --ignored          # runs `docker compose config -q`
+cargo test --test compose_config -- --ignored   # runs `docker compose config -q`
 cargo insta review               # requires `cargo install cargo-insta`
+```
+
+Changes to snapshots, resets, dumps or the Docker runner can be tried against a
+real Docker, in a project of its own:
+
+```sh
+DBDOCK_PROJECT=dbdock-test cargo test -- --ignored with_docker
 ```
 
 ## Guidelines
