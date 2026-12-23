@@ -362,3 +362,139 @@ fn every_window_opens_in_both_languages_at_any_size() {
     }
     i18n::set_language(Language::En);
 }
+
+/// Against a real Docker, in a project of its own:
+/// `DBDOCK_PROJECT=dbdock-test cargo test -- --ignored with_docker`.
+mod with_docker {
+    use super::*;
+
+    /// Runs frames until `done`, at most `seconds`.
+    fn wait(
+        harness: &mut Harness<'static, DbDockApp>,
+        seconds: u64,
+        what: &str,
+        done: impl Fn(&DbDockApp) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(seconds);
+        while !done(harness.state()) {
+            let output = harness.state().operations.last().map(|o| o.output.clone());
+            assert!(Instant::now() < deadline, "{what}: {output:?}");
+            harness.step();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Applies `action` and waits for the operations it starts.
+    fn act(harness: &mut Harness<'static, DbDockApp>, action: Action) -> Result<(), String> {
+        let ctx = harness.ctx.clone();
+        harness.state_mut().apply(&ctx, action);
+        wait(harness, 180, "operation", |app| !app.any_running());
+        let last = harness.state().operations.last().unwrap();
+        last.result.clone().unwrap()
+    }
+
+    fn healthy(harness: &mut Harness<'static, DbDockApp>, id: &str) {
+        wait(harness, 120, "healthy", |app| {
+            app.status(id) == EngineStatus::Healthy
+        });
+    }
+
+    fn exec(harness: &Harness<'static, DbDockApp>, service: &str, command: &str) -> String {
+        let file = harness.state().paths.compose_file();
+        let args =
+            crate::docker::compose_args(&file, &["exec", "-T", service, "sh", "-c", command]);
+        let out = crate::docker::run(&args, Duration::from_secs(30)).unwrap();
+        format!("{}{}", out.stdout, out.stderr).trim().to_owned()
+    }
+
+    fn open(dir: &Path, engine: EngineId) -> Harness<'static, DbDockApp> {
+        assert_ne!(
+            crate::compose::PROJECT,
+            "dbdock",
+            "set DBDOCK_PROJECT, or this would touch your own databases"
+        );
+        let mut config = config_with(&[engine]);
+        let settings = &mut config.databases[0].settings;
+        settings.password = "-p$a$$w%#&!(x)*~=@:/?<>|^,{}[]Z9".into();
+        config.databases[0].settings.port =
+            validate::free_port(&config, engine.key(), 47_100, validate::is_port_free).unwrap();
+        config.save(&AppPaths::new(dir).config_file()).unwrap();
+        let paths = AppPaths::new(dir);
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1100.0, 900.0))
+            .build_eframe(move |cc| DbDockApp::open(cc, paths, Toasts::default(), None));
+        wait(&mut harness, 60, "Docker", |app| {
+            app.docker_check.as_ref().is_some_and(DockerCheck::is_ready)
+        });
+        harness
+    }
+
+    #[test]
+    #[ignore = "needs Docker and DBDOCK_PROJECT"]
+    fn snapshots_resets_and_removal_of_redis() {
+        let _turn = turn();
+        let root = tempfile::tempdir().unwrap();
+        // Everything a folder name may hold on Windows.
+        let dir = root.path().join("zażółć $HOME, 1");
+        let mut harness = open(&dir, EngineId::Redis);
+        let id = || "redis".to_owned();
+        act(&mut harness, Action::Op(OpKind::Start, vec![id()])).unwrap();
+        healthy(&mut harness, "redis");
+        exec(&harness, "redis", "redis-cli set k before");
+        act(&mut harness, Action::SaveSnapshot(id(), "note".into())).unwrap();
+        healthy(&mut harness, "redis");
+        exec(&harness, "redis", "redis-cli set k after");
+
+        // A damaged archive does not cost the current data.
+        let db = harness.state().db("redis").unwrap().clone();
+        let paths = harness.state().paths.clone();
+        let snapshot = crate::snapshots::list(&paths, &db).remove(0);
+        let archive = snapshot.dir.join("redis-data.tar.gz");
+        let good = std::fs::read(&archive).unwrap();
+        std::fs::write(&archive, &good[..good.len() / 2]).unwrap();
+        let restore = Action::RestoreSnapshot(id(), snapshot.name.clone());
+        act(&mut harness, restore.clone()).unwrap_err();
+        assert_eq!(exec(&harness, "redis", "redis-cli get k"), "after");
+        std::fs::write(&archive, good).unwrap();
+        act(&mut harness, restore).unwrap();
+        healthy(&mut harness, "redis");
+        assert_eq!(exec(&harness, "redis", "redis-cli get k"), "before");
+
+        // A reset saves a snapshot, then deletes this volume only.
+        act(&mut harness, Action::ResetConfirmed(id())).unwrap();
+        assert_eq!(crate::snapshots::list(&paths, &db).len(), 2);
+        act(&mut harness, Action::Op(OpKind::Start, vec![id()])).unwrap();
+        healthy(&mut harness, "redis");
+        assert_eq!(exec(&harness, "redis", "redis-cli get k"), "");
+        act(&mut harness, Action::RemoveDatabase(id(), true)).unwrap();
+        assert!(harness.state().db("redis").is_none());
+        assert!(!paths.snapshots_dir("redis").exists());
+    }
+
+    #[test]
+    #[ignore = "needs Docker and DBDOCK_PROJECT"]
+    fn an_imported_firebird_backup_belongs_to_the_user() {
+        let _turn = turn();
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = open(dir.path(), EngineId::Firebird);
+        let id = || "firebird".to_owned();
+        act(&mut harness, Action::Op(OpKind::Start, vec![id()])).unwrap();
+        healthy(&mut harness, "firebird");
+        let state = harness.state();
+        let db = state.db("firebird").unwrap().clone();
+        let (paths, file) = (state.paths.clone(), dir.path().join("dump.fbk"));
+        let export =
+            crate::dumps::export_commands(&paths, &paths.compose_file(), &db, &file).unwrap();
+        for args in export {
+            let out = crate::docker::run(&args, Duration::from_secs(60)).unwrap();
+            assert!(out.success, "{}", out.error_text());
+        }
+        act(&mut harness, Action::ImportConfirmed(id(), file, true)).unwrap();
+        let sql = "echo 'create table t (a int); commit; insert into t values (7); \
+                   select a from t;' | /opt/firebird/bin/isql -b -q -user \"$FIREBIRD_USER\" \
+                   -password \"$FIREBIRD_PASSWORD\" localhost:/var/lib/firebird/data/testdb.fdb";
+        let out = exec(&harness, "firebird", sql);
+        assert!(out.contains('7') && !out.contains("permission"), "{out}");
+        act(&mut harness, Action::RemoveDatabase(id(), true)).unwrap();
+    }
+}
