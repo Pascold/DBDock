@@ -27,6 +27,8 @@ body:
         - Firebird
         - InterBase
         - SQLite
+        - MongoDB
+        - Redis
         - Not database specific
     validations:
       required: true

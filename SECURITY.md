@@ -37,6 +37,6 @@ Please **do not open a public issue**. Report it privately through
 [GitHub private vulnerability reporting](https://github.com/Pascold/DBDock/security/advisories/new).
 
 Include the DBDock version, your operating system, steps to reproduce and the
-impact you expect. You will get an answer within a week; once a fix is
-available it is released and credited in the changelog unless you prefer to
-stay anonymous.
+impact you expect. DBDock is maintained by one person in their free time, so
+there is no fixed time for an answer. When a fix is released, the changelog
+credits you unless you prefer to stay anonymous.
