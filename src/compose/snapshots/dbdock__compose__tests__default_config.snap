@@ -6,6 +6,8 @@ expression: "render(&AppConfig::default(), None)"
 # Changes made here are overwritten the next time DBDock starts a database.
 # Usage without DBDock: docker compose up -d
 # Passwords are in plain text on purpose: these are local test databases.
+# ACCEPT_EULA=Y accepts Microsoft's license terms for SQL Server, see
+# https://aka.ms/useterms. Without it SQL Server does not start.
 
 name: "dbdock"
 services:
@@ -87,7 +89,7 @@ services:
     image: "mcr.microsoft.com/mssql/server:2022-latest"
     platform: "linux/amd64"
     environment:
-      ACCEPT_EULA: "Y"
+      ACCEPT_EULA: null
       MSSQL_PID: "Developer"
       MSSQL_SA_PASSWORD: "Test_Passw0rd!"
     ports:

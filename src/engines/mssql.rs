@@ -9,6 +9,9 @@ pub struct MsSql;
 /// password changes are applied to an existing login too.
 const INIT_SQL: &str = include_str!("../../assets/seed/mssql-init.sql");
 
+/// Accepts Microsoft's license terms when set, whatever its value.
+pub const TERMS_VARIABLE: &str = "ACCEPT_EULA";
+
 const SQLCMD: &str = "/opt/mssql-tools18/bin/sqlcmd";
 
 impl Engine for MsSql {
@@ -87,11 +90,13 @@ impl Engine for MsSql {
             .with("platform", "linux/amd64")
             .with(
                 "environment",
-                compose::environment([
-                    ("ACCEPT_EULA", "Y"),
-                    ("MSSQL_PID", "Developer"),
-                    ("MSSQL_SA_PASSWORD", s.admin_password.as_str()),
-                ]),
+                // Without a value Compose passes the variable of the shell on,
+                // or none at all, and SQL Server refuses to start. An empty
+                // value would count as accepted. See `compose::generate`.
+                Yaml::map()
+                    .with(TERMS_VARIABLE, Yaml::Null)
+                    .with("MSSQL_PID", "Developer")
+                    .with("MSSQL_SA_PASSWORD", compose::escape(&s.admin_password)),
             )
             .with("ports", compose::ports(s, 1433))
             .with(

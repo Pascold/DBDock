@@ -6,7 +6,7 @@ pub mod firebird;
 pub mod interbase;
 mod mariadb;
 mod mongodb;
-mod mssql;
+pub mod mssql;
 mod mysql;
 pub mod postgres;
 mod redis;

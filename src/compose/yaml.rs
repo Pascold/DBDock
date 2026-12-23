@@ -7,6 +7,7 @@
 /// A YAML value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Yaml {
+    Null,
     Str(String),
     Int(i64),
     Bool(bool),
@@ -151,6 +152,7 @@ fn write_block(out: &mut String, value: &Yaml, indent: usize) {
 /// Scalars and empty collections.
 fn write_inline(out: &mut String, value: &Yaml) {
     match value {
+        Yaml::Null => out.push_str("null"),
         Yaml::Str(s) => write_quoted(out, s),
         Yaml::Int(n) => out.push_str(&n.to_string()),
         Yaml::Bool(b) => out.push_str(if *b { "true" } else { "false" }),

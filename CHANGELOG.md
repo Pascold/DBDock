@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Logs** have a text filter and an **Errors only** switch. **Copy** copies
   the lines shown.
 
+### Changed
+
+- SQL Server starts only after you accept Microsoft's license terms, which a
+  window links to. DBDock asks once, also if you used SQL Server in DBDock
+  before. Until then an exported compose file does not accept them either.
+
 ### Fixed
 
 - New and duplicated databases skip ports that other programs use, not

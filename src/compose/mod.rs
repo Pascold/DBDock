@@ -30,7 +30,11 @@ const HEADER: &str = "\
 # Changes made here are overwritten the next time DBDock starts a database.
 # Usage without DBDock: docker compose up -d
 # Passwords are in plain text on purpose: these are local test databases.
+";
 
+const MSSQL_HEADER: &str = "\
+# ACCEPT_EULA=Y accepts Microsoft's license terms for SQL Server, see
+# https://aka.ms/useterms. Without it SQL Server does not start.
 ";
 
 /// Everything the generator needs besides the configuration.
@@ -71,6 +75,9 @@ pub fn generate(config: &AppConfig, ctx: &ComposeContext<'_>) -> String {
         for (name, mut service) in db.engine.engine().services(db, ctx) {
             if name == db.service() {
                 server_settings(db, &mut service);
+                if config.mssql_terms_accepted {
+                    accept_mssql_terms(&mut service);
+                }
             }
             services.insert(name, service);
         }
@@ -83,7 +90,20 @@ pub fn generate(config: &AppConfig, ctx: &ComposeContext<'_>) -> String {
     if matches!(&volumes, Yaml::Map(v) if !v.is_empty()) {
         doc.insert("volumes", volumes);
     }
-    format!("{HEADER}{}", doc.to_yaml_string())
+    let mssql = enabled(config).any(|db| db.engine == EngineId::MsSql);
+    let terms = if mssql { MSSQL_HEADER } else { "" };
+    format!("{HEADER}{terms}\n{}", doc.to_yaml_string())
+}
+
+/// Tells SQL Server that the user accepted the license terms. Services of
+/// other engines have no such variable and stay as they are.
+fn accept_mssql_terms(service: &mut Yaml) {
+    let variable = service
+        .get_mut("environment")
+        .and_then(|e| e.get_mut(crate::engines::mssql::TERMS_VARIABLE));
+    if let Some(value) = variable {
+        *value = "Y".into();
+    }
 }
 
 /// Adds what every engine shares to the server service of `db`: the memory
@@ -338,6 +358,7 @@ mod tests {
         ms.admin_password = "Str0ng#Pass".into();
         ms.memory_mb = 2048;
         ms.seed = false;
+        config.mssql_terms_accepted = true;
         settings(&mut config, EngineId::MariaDb).enabled = false;
         settings(&mut config, EngineId::InterBase).enabled = true;
         insta::assert_snapshot!(render(&config, Some((1000, 1000))));
@@ -393,8 +414,23 @@ mod tests {
         if let Ok(version) = std::env::var("DBDOCK_VERSION") {
             s.version = version;
         }
+        config.mssql_terms_accepted = std::env::var("ACCEPT_EULA").is_ok_and(|v| v == "Y");
         let ctx = ComposeContext::for_host(&paths);
         write_files(&config, &ctx).unwrap();
+    }
+
+    #[test]
+    fn sql_server_gets_no_accepted_terms_before_the_user_accepts_them() {
+        let mut config = AppConfig::default();
+        let second = config.new_database(EngineId::MsSql);
+        config.databases.push(second);
+        let text = render(&config, None);
+        assert_eq!(text.matches("ACCEPT_EULA: null\n").count(), 2);
+        assert!(!text.contains("ACCEPT_EULA: \""));
+        config.mssql_terms_accepted = true;
+        let text = render(&config, None);
+        assert_eq!(text.matches("ACCEPT_EULA: \"Y\"\n").count(), 2);
+        assert!(!text.contains("ACCEPT_EULA: null"));
     }
 
     #[test]

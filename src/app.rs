@@ -14,6 +14,7 @@ use crate::engines::EngineId;
 use crate::i18n::{self, t, tf};
 use crate::paths::AppPaths;
 use crate::ui::settings::{issue_text, SettingsDraft, SettingsOutcome};
+use crate::ui::terms::{Resume, TermsWindow};
 use crate::ui::toasts::Toasts;
 use crate::ui::windows::LogsWindow;
 use crate::update::{self, Release};
@@ -124,6 +125,8 @@ pub enum Action {
     /// Run a command in a new terminal window.
     OpenTerminal(String),
     InterBaseLicensed,
+    /// The user accepts Microsoft's license terms for SQL Server.
+    AcceptMssqlTerms,
     RecheckDocker,
     SetTheme(Theme),
     SetView(crate::config::View),
@@ -193,6 +196,8 @@ pub struct DbDockApp {
     pub(crate) confirm_reset: Option<DbId>,
     /// Databases not started because something listens on their port.
     pub(crate) port_window: Option<crate::ui::ports::PortWindow>,
+    /// Asks about the license terms of SQL Server before it may start.
+    pub(crate) terms_window: Option<TermsWindow>,
     pub(crate) add_window: Option<crate::ui::databases::AddDatabase>,
     pub(crate) setup_window: Option<crate::ui::setup::SetupWindow>,
     pub(crate) confirm_remove: Option<crate::ui::databases::RemoveDatabase>,
@@ -297,6 +302,7 @@ impl DbDockApp {
             images_window: None,
             confirm_reset: None,
             port_window: None,
+            terms_window: None,
             add_window: None,
             setup_window: None,
             confirm_remove: None,
@@ -685,7 +691,12 @@ impl DbDockApp {
     // -----------------------------------------------------------------------
 
     pub(crate) fn apply(&mut self, ctx: &egui::Context, action: Action) {
+        if self.waits_for_terms(&action) {
+            self.terms_window = Some(TermsWindow::new(Resume::Action(action)));
+            return;
+        }
         match action {
+            Action::AcceptMssqlTerms => self.accept_mssql_terms(ctx),
             Action::Op(kind, engines) => self.start_checked(kind, engines),
             Action::StartOnFreePorts(kind, busy) => self.start_on_free_ports(kind, &busy),
             Action::StartAnyway(kind, ids) => {
@@ -1140,6 +1151,24 @@ impl DbDockApp {
         if outcome == SettingsOutcome::Cancel {
             return;
         }
+        let starts = matches!(
+            outcome,
+            SettingsOutcome::SaveAndRecreate
+                | SettingsOutcome::SaveAndReset
+                | SettingsOutcome::SaveAndUpgrade
+        );
+        if starts && self.lacks_terms(&id) {
+            self.settings = Some(draft);
+            self.terms_window = Some(TermsWindow::new(Resume::Settings(outcome)));
+            return;
+        }
+        self.save_settings(draft, outcome);
+    }
+
+    /// Saves the settings of a closed settings window and does what the user
+    /// picked with them.
+    fn save_settings(&mut self, draft: SettingsDraft, outcome: SettingsOutcome) {
+        let id = draft.db.clone();
         let old = self.db(&id).cloned();
         let Some(db) = self.config.database_mut(&id) else {
             return;
@@ -1345,9 +1374,63 @@ impl DbDockApp {
         self.start_op(OpKind::Reset, vec![id.to_owned()], None)
     }
 
+    /// Whether `id` is a SQL Server and the user has not accepted Microsoft's
+    /// license terms yet.
+    fn lacks_terms(&self, id: &str) -> bool {
+        !self.config.mssql_terms_accepted
+            && self.db(id).is_some_and(|db| db.engine == EngineId::MsSql)
+    }
+
+    /// Whether `action` would start a SQL Server along the way although the
+    /// terms are not accepted. Plain starts are held in
+    /// [`Self::start_checked`], so the other databases start meanwhile.
+    fn waits_for_terms(&self, action: &Action) -> bool {
+        match action {
+            // These start a server again that they stopped.
+            Action::SaveSnapshot(id, _) | Action::RestoreSnapshot(id, _) => {
+                self.server_up(id) && self.lacks_terms(id)
+            }
+            // Without data only the settings are copied.
+            Action::DuplicateDatabase(id) => self.status(id).is_created() && self.lacks_terms(id),
+            Action::ExportDump(id) | Action::ImportConfirmed(id, ..) => self.lacks_terms(id),
+            _ => false,
+        }
+    }
+
+    /// The user accepts the terms: remembers it and goes on with what waited.
+    fn accept_mssql_terms(&mut self, ctx: &egui::Context) {
+        self.config.mssql_terms_accepted = true;
+        self.save_config();
+        if !self.any_running() {
+            self.write_compose();
+        }
+        match self.terms_window.take().map(|w| w.resume) {
+            Some(Resume::Action(action)) => self.apply(ctx, action),
+            Some(Resume::Settings(outcome)) => {
+                if let Some(draft) = self.settings.take() {
+                    self.save_settings(draft, outcome);
+                }
+            }
+            Some(Resume::Nothing) | None => {}
+        }
+    }
+
     /// Starts `kind` like [`Self::start_op`], but asks first about databases
-    /// whose port another program uses; the others start right away.
-    fn start_checked(&mut self, kind: OpKind, ids: Vec<DbId>) {
+    /// whose port another program uses and about the license terms of SQL
+    /// Server; the others start right away.
+    fn start_checked(&mut self, kind: OpKind, mut ids: Vec<DbId>) {
+        if starts_server(kind, None) {
+            let (waiting, others): (Vec<DbId>, Vec<DbId>) =
+                ids.into_iter().partition(|id| self.lacks_terms(id));
+            if !waiting.is_empty() {
+                let action = Action::Op(kind, waiting);
+                self.terms_window = Some(TermsWindow::new(Resume::Action(action)));
+                if others.is_empty() {
+                    return;
+                }
+            }
+            ids = others;
+        }
         let ready = self
             .docker_check
             .as_ref()
@@ -1445,6 +1528,12 @@ impl DbDockApp {
         plan: Option<Vec<Vec<String>>>,
     ) -> Option<OpId> {
         if !self.can_begin(&engines) {
+            return None;
+        }
+        // Every way to a running server ends here. Those the user can take
+        // asked before; this is for one that was missed.
+        if starts_server(kind, plan.as_deref()) && engines.iter().any(|id| self.lacks_terms(id)) {
+            self.terms_window = Some(TermsWindow::new(Resume::Nothing));
             return None;
         }
         if matches!(kind, OpKind::Start | OpKind::Recreate | OpKind::Restart) {
@@ -1801,6 +1890,14 @@ impl DbDockApp {
             };
             self.apply(ctx, action);
         }
+        // The question must not wait unseen in a hidden window.
+        if let Some(window) = self.terms_window.as_mut().filter(|w| !w.raised) {
+            window.raised = true;
+            self.hide_into_tray = None;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
     }
 }
 
@@ -1866,6 +1963,7 @@ impl eframe::App for DbDockApp {
         self.take_dropped_files(&ctx, &mut actions);
         self.reset_confirm_ui(&ctx, &mut actions);
         self.port_window_ui(&ctx, &mut actions);
+        self.terms_window_ui(&ctx, &mut actions);
         self.interbase_wizard_ui(&ctx, &mut actions);
         self.output_window_ui(&ctx);
         self.toasts.show(&ctx, &mut actions);
@@ -1961,6 +2059,18 @@ fn spawn_update_check(ctx: &egui::Context) -> std::sync::mpsc::Receiver<Option<R
         ctx.request_repaint();
     });
     rx
+}
+
+/// Whether an operation may leave a server running: `plan` holds its Docker
+/// invocations if the app prepared them.
+fn starts_server(kind: OpKind, plan: Option<&[Vec<String>]>) -> bool {
+    match plan {
+        Some(commands) => commands
+            .iter()
+            .flatten()
+            .any(|arg| matches!(arg.as_str(), "up" | "start" | "restart")),
+        None => matches!(kind, OpKind::Start | OpKind::Restart | OpKind::Recreate),
+    }
 }
 
 /// Databases to start when DBDock opens: enabled, marked "Start with

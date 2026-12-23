@@ -10,6 +10,7 @@ pub mod ports;
 pub mod settings;
 pub mod setup;
 pub mod snapshots;
+pub mod terms;
 pub mod theme;
 pub mod toasts;
 pub mod windows;

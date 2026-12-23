@@ -312,6 +312,17 @@ use_all = "Użyj wolnych portów i uruchom"
 anyway = "Uruchom mimo to"
 anyway_hint = "Zostaw ten port, na przykład gdy inny program jest już zamknięty"
 
+[terms]
+title = "SQL Server: warunki licencji Microsoftu"
+text = "SQL Server nie jest częścią DBDock. Docker pobiera go od Microsoftu i obowiązują go warunki licencji Microsoftu. Uruchomi się dopiero, gdy je zaakceptujesz."
+developer = "DBDock uruchamia edycję Developer, przeznaczoną do programowania i testów, a nie do użytku produkcyjnego."
+telemetry = "Ta edycja wysyła do Microsoftu dane o użyciu i dane diagnostyczne i nie da się tego wyłączyć."
+link = "Warunki licencji według wersji i edycji (Microsoft)"
+link_developer = "Warunki edycji Developer, do których Microsoft odsyła w Docker Hub (2017)"
+link_privacy = "Oświadczenie Microsoftu o ochronie prywatności"
+note = "DBDock pyta tylko raz i zapisuje odpowiedź w swoich ustawieniach."
+accept = "Akceptuję warunki licencji"
+
 [reset]
 title = "Zresetować {engine}?"
 text = "Kontener i jego wolumen z danymi zostaną usunięte razem ze wszystkimi tabelami i wierszami. Baza zostanie utworzona od nowa, z bieżącymi ustawieniami, przy następnym uruchomieniu."

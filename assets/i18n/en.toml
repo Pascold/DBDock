@@ -312,6 +312,17 @@ use_all = "Use the free ports and start"
 anyway = "Start anyway"
 anyway_hint = "Keep the port, for example after you closed the other program"
 
+[terms]
+title = "SQL Server: Microsoft's license terms"
+text = "SQL Server is not part of DBDock. Docker downloads it from Microsoft, and Microsoft's license terms apply to it. It starts only after you accept them."
+developer = "DBDock runs the Developer edition, which is for development and testing, not for production."
+telemetry = "This edition sends usage and diagnostic data to Microsoft, and that cannot be switched off."
+link = "License terms by version and edition (Microsoft)"
+link_developer = "Developer edition terms linked by Microsoft on Docker Hub (2017)"
+link_privacy = "Microsoft Privacy Statement"
+note = "DBDock asks once and saves your answer in its settings."
+accept = "I accept the license terms"
+
 [reset]
 title = "Reset {engine}?"
 text = "The container and its data volume are deleted, including every table and row. The database is initialised again, with the current settings, on the next start."

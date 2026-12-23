@@ -435,6 +435,143 @@ fn a_file_that_is_no_database_setup_adds_nothing() {
     }
 }
 
+/// A SQL Server container that runs.
+fn running_mssql() -> ContainerState {
+    serde_json::from_str(
+        r#"{"Service":"mssql","State":"running","Health":"healthy","Image":"mcr.microsoft.com/mssql/server:2022-latest"}"#,
+    )
+    .unwrap()
+}
+
+const ACCEPT: &str = "I accept the license terms";
+
+#[test]
+fn sql_server_starts_only_after_the_terms_are_accepted() {
+    let _turn = turn();
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = config_with(&[EngineId::MsSql, EngineId::Redis]);
+    for db in &mut config.databases {
+        db.settings.port = 47_300 + db.engine as u16;
+    }
+    let mut harness = window_with(dir.path(), &config);
+    let compose = harness.state().paths.compose_file();
+    let ctx = harness.ctx.clone();
+    harness.state_mut().apply(&ctx, Action::StartAllEnabled);
+    harness.run_steps(3);
+    // Redis does not wait for the answer.
+    let app = harness.state();
+    assert_eq!(app.operations.len(), 1);
+    assert_eq!(app.operations[0].engines, ["redis"]);
+    harness.get_by_label("License terms by version and edition (Microsoft)");
+    click(&mut harness, "Cancel");
+    assert!(harness.state().terms_window.is_none());
+    assert_eq!(harness.state().operations.len(), 1);
+    assert!(!harness.state().config.mssql_terms_accepted);
+    let text = std::fs::read_to_string(&compose).unwrap();
+    assert!(text.contains("ACCEPT_EULA: null"), "{text}");
+
+    let start = Action::Op(OpKind::Start, vec!["mssql".into()]);
+    harness.state_mut().apply(&ctx, start.clone());
+    harness.run_steps(3);
+    click(&mut harness, ACCEPT);
+    let app = harness.state();
+    assert!(app.terms_window.is_none());
+    assert_eq!(app.operations.len(), 2);
+    assert_eq!(app.operations[1].engines, ["mssql"]);
+    let text = std::fs::read_to_string(&compose).unwrap();
+    assert!(text.contains("ACCEPT_EULA: \"Y\""), "{text}");
+    let saved = AppConfig::load(&AppPaths::new(dir.path()).config_file()).unwrap();
+    assert!(saved.mssql_terms_accepted);
+}
+
+#[test]
+fn no_way_to_start_sql_server_goes_around_the_terms() {
+    let _turn = turn();
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = config_with(&[EngineId::MsSql]);
+    config.databases[0].settings.autostart = true;
+    config.databases[0].group = "work".into();
+    config.snapshot_before_reset = false;
+    let mut harness = window_with(dir.path(), &config);
+    let ctx = harness.ctx.clone();
+    let id = || "mssql".to_owned();
+    let app = harness.state_mut();
+    // It runs from before an update, with data.
+    app.containers = vec![running_mssql()];
+    app.update_statuses();
+    assert!(app.server_up("mssql"));
+    let db = app.db("mssql").unwrap().clone();
+    let snapshot = crate::snapshots::prepare(&app.paths, &db, "2022-latest", "", false).unwrap();
+    let file = dir.path().join("dump.sql");
+    std::fs::write(&file, "select 1").unwrap();
+    let actions = [
+        Action::StartAllEnabled,
+        Action::StartGroup("work".into(), true),
+        Action::Op(OpKind::Start, vec![id()]),
+        Action::Op(OpKind::Restart, vec![id()]),
+        Action::Op(OpKind::Recreate, vec![id()]),
+        Action::StartAnyway(OpKind::Start, vec![id()]),
+        Action::SaveSnapshot(id(), String::new()),
+        Action::RestoreSnapshot(id(), snapshot.name.clone()),
+        Action::DuplicateDatabase(id()),
+        Action::ExportDump(id()),
+        Action::ImportConfirmed(id(), file, false),
+    ];
+    for action in actions {
+        app.apply(&ctx, action.clone());
+        assert!(app.terms_window.take().is_some(), "{action:?}");
+        assert!(app.operations.is_empty(), "{action:?}");
+        assert_eq!(app.config.databases.len(), 1, "{action:?}");
+    }
+    app.containers.clear();
+    app.update_statuses();
+    app.autostart();
+    assert!(app.terms_window.take().is_some());
+    let up = vec![crate::dumps::up_command(&app.paths.compose_file(), &db)];
+    assert_eq!(app.start_planned(OpKind::Upgrade, "mssql", up), None);
+    assert!(app.terms_window.take().is_some());
+    assert!(app.operations.is_empty());
+
+    // Stopping and deleting need no terms.
+    app.apply(&ctx, Action::Op(OpKind::Stop, vec![id()]));
+    assert!(app.terms_window.is_none());
+    assert_eq!(app.operations.len(), 1);
+    finish(&mut harness, Ok(()));
+    harness
+        .state_mut()
+        .apply(&ctx, Action::ResetConfirmed(id()));
+    assert!(harness.state().terms_window.is_none());
+    assert_eq!(harness.state().operations.len(), 2);
+}
+
+#[test]
+fn settings_that_start_sql_server_wait_for_the_terms() {
+    let _turn = turn();
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = config_with(&[EngineId::MsSql]);
+    config.snapshot_before_reset = false;
+    let mut harness = window_with(dir.path(), &config);
+    let app = harness.state_mut();
+    app.containers = vec![running_mssql()];
+    app.update_statuses();
+    let mut draft = SettingsDraft::new(app.db("mssql").unwrap());
+    draft.name = "Shop".into();
+    app.settings = Some(draft);
+    app.terms_window = Some(TermsWindow::new(Resume::Settings(
+        SettingsOutcome::SaveAndReset,
+    )));
+    harness.run_steps(3);
+    // Nothing is saved or deleted while the question is open.
+    assert_ne!(harness.state().db("mssql").unwrap().name, "Shop");
+    assert!(harness.state().operations.is_empty());
+    click(&mut harness, ACCEPT);
+    let app = harness.state();
+    assert_eq!(app.db("mssql").unwrap().name, "Shop");
+    assert_eq!(app.operations[0].kind, OpKind::Reset);
+    assert_eq!(app.operations[0].then, [OpKind::Start]);
+    assert!(app.settings.is_none());
+}
+
 /// Against a real Docker, in a project of its own:
 /// `DBDOCK_PROJECT=dbdock-test cargo test -- --ignored with_docker`.
 mod with_docker {

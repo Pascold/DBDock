@@ -245,6 +245,10 @@ pub struct AppConfig {
     /// Set once the user confirmed the InterBase license registration.
     #[serde(default)]
     pub interbase_licensed: bool,
+    /// Set once the user accepted Microsoft's license terms for SQL Server.
+    /// Without it no SQL Server starts.
+    #[serde(default)]
+    pub mssql_terms_accepted: bool,
     /// Ask GitHub for a newer release on start.
     #[serde(default = "default_true")]
     pub check_updates: bool,
@@ -270,6 +274,7 @@ impl Default for AppConfig {
             theme: Theme::default(),
             view: View::default(),
             interbase_licensed: false,
+            mssql_terms_accepted: false,
             check_updates: true,
             snapshot_before_reset: true,
             stop_on_exit: false,
