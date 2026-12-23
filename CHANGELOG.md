@@ -20,6 +20,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - New and duplicated databases skip ports that other programs use, not
   only those of other databases in DBDock.
+- **Load file…** and **Apply and move data** of Firebird leave the database
+  to its user again. It belonged to SYSDBA afterwards, so the user could not
+  create tables. A backup that cannot be read no longer deletes the database.
+- Restoring a damaged snapshot no longer deletes the current data first.
+- One value out of range in `config.toml` (a port of 70000) no longer drops
+  the whole database from the list; only that value goes back to its default.
+- A broken `config.toml` no longer replaces an earlier `config.toml.broken`,
+  and a file that cannot be read is not overwritten with the defaults.
+- **Reset data** of SQLite works when the file was never created, deletes the
+  old file when its name changes too, and keeps it if the reset cannot start.
+- MongoDB passwords that start with `-` work in the console, scripts and dumps.
+- Data folders with `$` or a comma in their path work. With `$`, SQLite files
+  went to another folder.
+- DBDock no longer waits for good when Docker stops answering, and text that is
+  not UTF-8 in the output of a script or dump no longer cuts it off.
+- **Console** and the InterBase commands pass every character of a password on,
+  such as `%NAME%` on Windows and `#` on Linux and macOS.
+- SQLite file names may start with `-`; names Windows reserves (`nul`,
+  `con.db`) are rejected.
+
+### Security
+
+- On Linux and macOS only the user can read `config.toml` and
+  `docker-compose.yml`, which hold the passwords.
+- Updated serde_json (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659).
 
 ## [0.4.4] - 2026-12-17
 
