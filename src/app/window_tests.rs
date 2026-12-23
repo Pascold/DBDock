@@ -11,11 +11,11 @@ use egui_kittest::Harness;
 use super::*;
 use crate::config::Database;
 
-/// The language is global, so tests that look for texts take turns.
-static LANGUAGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// The windows open one after another.
+static WINDOWS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn turn() -> std::sync::MutexGuard<'static, ()> {
-    LANGUAGE.lock().unwrap_or_else(|e| e.into_inner())
+    WINDOWS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn config_with(engines: &[EngineId]) -> AppConfig {

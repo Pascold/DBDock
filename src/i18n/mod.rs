@@ -17,6 +17,7 @@ const PL: &str = include_str!("../../assets/i18n/pl.toml");
 
 type Table = HashMap<String, String>;
 
+#[cfg(not(test))]
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 
 fn tables() -> &'static [Table; 2] {
@@ -58,12 +59,26 @@ fn index(language: Language) -> usize {
     }
 }
 
+#[cfg(not(test))]
+fn current() -> &'static AtomicU8 {
+    &CURRENT
+}
+
+/// Tests run at the same time in one process, so each has its own language.
+#[cfg(test)]
+fn current() -> &'static AtomicU8 {
+    thread_local! {
+        static OWN: &'static AtomicU8 = Box::leak(Box::new(AtomicU8::new(0)));
+    }
+    OWN.with(|own| *own)
+}
+
 pub fn set_language(language: Language) {
-    CURRENT.store(index(language) as u8, Ordering::Relaxed);
+    current().store(index(language) as u8, Ordering::Relaxed);
 }
 
 pub fn language() -> Language {
-    match CURRENT.load(Ordering::Relaxed) {
+    match current().load(Ordering::Relaxed) {
         1 => Language::Pl,
         _ => Language::En,
     }
@@ -79,7 +94,7 @@ pub fn system_language() -> Language {
 /// Translated text for `key`.
 pub fn t(key: &str) -> &'static str {
     let tables = tables();
-    tables[usize::from(CURRENT.load(Ordering::Relaxed))]
+    tables[usize::from(current().load(Ordering::Relaxed))]
         .get(key)
         .or_else(|| tables[0].get(key))
         .map(String::as_str)
