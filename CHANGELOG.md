@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SQL Server starts only after you accept Microsoft's license terms, which a
   window links to. DBDock asks once, also if you used SQL Server in DBDock
   before. Until then an exported compose file does not accept them either.
+- The setting that lets other computers in the network connect to InterBase
+  says that the license of the Developer Edition does not allow it.
 
 ### Fixed
 

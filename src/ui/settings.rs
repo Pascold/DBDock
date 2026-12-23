@@ -510,6 +510,14 @@ impl SettingsDraft {
                             )
                             .wrap(),
                         );
+                        if id == EngineId::InterBase {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(t("settings.lan_interbase")).color(WARNING_COLOR),
+                                )
+                                .wrap(),
+                            );
+                        }
                     }
                 }
             }
