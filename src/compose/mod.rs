@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 
 pub use yaml::Yaml;
 
-use crate::config::{write_atomic, AppConfig, ConfigError, Database, EngineSettings};
+use crate::config::{
+    write_atomic, write_private, AppConfig, ConfigError, Database, EngineSettings,
+};
 use crate::engines::EngineId;
 use crate::paths::AppPaths;
 
@@ -137,7 +139,7 @@ pub fn write_files(config: &AppConfig, ctx: &ComposeContext<'_>) -> Result<PathB
         }
     }
     let compose = paths.compose_file();
-    write_atomic(&compose, generate(config, ctx).as_bytes())?;
+    write_private(&compose, generate(config, ctx).as_bytes())?;
     Ok(compose)
 }
 

@@ -450,7 +450,7 @@ impl AppConfig {
 
     /// Saves the configuration atomically (temporary file + rename).
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
-        write_atomic(path, self.to_toml()?.as_bytes())
+        write_private(path, self.to_toml()?.as_bytes())
     }
 }
 
@@ -540,6 +540,16 @@ pub(crate) fn parse_databases(value: Option<toml::Value>) -> Vec<Database> {
 /// Writes `contents` to `path` via a temporary file in the same directory so
 /// a crash never leaves a half-written file behind.
 pub fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), ConfigError> {
+    write_file(path, contents, false)
+}
+
+/// [`write_atomic`] for files with passwords: on Linux and macOS only the
+/// user may read them. (On Windows the profile folder already is private.)
+pub fn write_private(path: &Path, contents: &[u8]) -> Result<(), ConfigError> {
+    write_file(path, contents, true)
+}
+
+fn write_file(path: &Path, contents: &[u8], private: bool) -> Result<(), ConfigError> {
     let io_err = |source| ConfigError::Io {
         path: path.to_owned(),
         source,
@@ -547,12 +557,28 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), ConfigError> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(io_err)?;
     }
-    let tmp = path.with_extension("tmp");
-    let mut file = std::fs::File::create(&tmp).map_err(io_err)?;
-    file.write_all(contents).map_err(io_err)?;
-    file.sync_all().map_err(io_err)?;
-    drop(file);
-    std::fs::rename(&tmp, path).map_err(io_err)
+    // A second DBDock may write the same file right now.
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    let written = (|| {
+        let mut file = options.open(&tmp)?;
+        file.write_all(contents)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written.map_err(io_err)
 }
 
 /// Migration steps: entry `n` upgrades a version `n` table to version `n + 1`.
@@ -783,6 +809,39 @@ mod tests {
 
         let text = config.to_toml().unwrap();
         assert_eq!(AppConfig::from_toml(&text).unwrap(), config);
+    }
+
+    #[test]
+    fn a_failed_write_leaves_no_temporary_file() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder in the way of the file.
+        let path = dir.path().join("config.toml");
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("x"), "").unwrap();
+        assert!(AppConfig::default().save(&path).is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_user_reads_the_files_with_passwords() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::paths::AppPaths::new(dir.path());
+        let config = AppConfig::default();
+        config.save(&paths.config_file()).unwrap();
+        let ctx = crate::compose::ComposeContext {
+            paths: &paths,
+            owner: None,
+        };
+        crate::compose::write_files(&config, &ctx).unwrap();
+        let mode = |path: std::path::PathBuf| {
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+        };
+        assert_eq!(mode(paths.config_file()), 0o600);
+        assert_eq!(mode(paths.compose_file()), 0o600);
+        // The containers read the seeds as other users.
+        assert_ne!(mode(paths.seed_file(EngineId::Postgres)) & 0o044, 0);
     }
 
     #[test]

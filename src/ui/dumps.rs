@@ -314,7 +314,7 @@ impl DbDockApp {
             *db = old.clone();
         }
         let previous_file = self.paths.base().join(PREVIOUS_COMPOSE);
-        if let Err(e) = crate::config::write_atomic(
+        if let Err(e) = crate::config::write_private(
             &previous_file,
             crate::compose::generate(&previous, &ctx).as_bytes(),
         ) {
