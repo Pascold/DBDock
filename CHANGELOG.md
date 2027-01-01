@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Updated dependencies: serde 1.0.230 and zip 9.10.
+- Updated dependencies: serde 1.0.230, thiserror 2.0.24, tray-icon 0.29,
+  ureq 3.6.1 and zip 9.10.1.
 
 ## [0.4.5] - 2026-12-23
 
